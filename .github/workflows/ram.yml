@@ -49,10 +49,16 @@ jobs:
           Start-Sleep -Seconds 60
           # WhatsApp Desktop runs more than one process (the shell plus its renderers), so sum
           # everything it owns: by executable name, and by path inside its package.
+          # WhatsApp Desktop draws its interface with WebView2, whose renderer processes are
+          # msedgewebview2.exe and belong to it by their command line, so count those too.
           function WhatsAppProcs {
-            Get-Process | Where-Object {
+            $byName = Get-Process | Where-Object {
               $_.ProcessName -like "WhatsApp*" -or ($_.Path -and $_.Path.StartsWith($pkg.InstallLocation, 'OrdinalIgnoreCase'))
             }
+            $webview = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" |
+              Where-Object { $_.CommandLine -like "*WhatsApp*" -or $_.CommandLine -like "*5319275A.WhatsAppDesktop*" } |
+              ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
+            @($byName) + @($webview) | Sort-Object Id -Unique
           }
           $procs = WhatsAppProcs
           if (-not $procs) { Write-Host "WhatsApp Desktop did not stay running on this runner; no comparison number."; exit 0 }
