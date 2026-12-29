@@ -48,7 +48,7 @@ jobs:
           ./target/release/mero-chat.exe --demo --open "Dana Levi"
           $env:WRS_SCRIPT = "0.6:s:03-empty-state;1.2:q"
           ./target/release/mero-chat.exe --demo
-          $env:WRS_SCRIPT = "0.6:s:04-settings;1.0:c:40,720;1.6:s:05-about;1.9:q"
+          $env:WRS_SCRIPT = "0.6:c:40,720;1.2:s:04-settings;1.6:c:200,520;2.2:s:05-about;2.5:q"
           ./target/release/mero-chat.exe --demo
           Get-ChildItem $shots | Select-Object Name, Length
 
@@ -84,12 +84,73 @@ jobs:
             ${{ runner.temp }}/shots/*.png
           if-no-files-found: warn
 
-      - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  msi:
+    name: msi (windows x64)
+    runs-on: windows-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: mero-chat-windows-x64
+          path: artifact
+
+      - name: Put the exe where the .wxs expects it
         shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter mero-chat.exe artifact | Select-Object -First 1
+          if (-not $exe) { throw "mero-chat.exe not in the artifact" }
+          New-Item -ItemType Directory -Force target\release | Out-Null
+          Copy-Item $exe.FullName target\release\mero-chat.exe
+          New-Item -ItemType Directory -Force dist | Out-Null
+
+      - name: WiX toolset
+        shell: pwsh
+        run: |
+          $wix = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          if (-not (Test-Path "$wix\candle.exe")) { choco install wixtoolset --version=3.14.1 -y --no-progress }
+          if (-not (Test-Path "$wix\candle.exe")) { $wix = "C:\Program Files (x86)\WiX Toolset v3.11\bin" }
+          if (-not (Test-Path "$wix\candle.exe")) { throw "candle.exe not found" }
+          echo "WIXBIN=$wix" >> $env:GITHUB_ENV
+
+      - name: Build the MSI
+        shell: pwsh
+        run: |
+          & "$env:WIXBIN\candle.exe" -nologo -arch x64 -out dist\ installer\mero-chat.wxs
+          if ($LASTEXITCODE -ne 0) { throw "candle failed" }
+          & "$env:WIXBIN\light.exe" -nologo -sval -out dist\MeroChat-0.1.0-x64.msi dist\mero-chat.wixobj
+          if ($LASTEXITCODE -ne 0) { throw "light failed" }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mero-chat-msi
+          path: dist/*.msi
+          if-no-files-found: error
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled()
+    runs-on: ubuntu-latest
+    needs: [build, msi]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+
+      - name: Collect the files
+        run: |
+          mkdir -p out
+          find assets -type f \( -name '*.exe' -o -name '*.msi' -o -name '*.zip' -o -name 'SHA256SUMS.txt' \) -exec cp {} out/ \;
+          cd out && sha256sum * | tee SHA256SUMS.txt
+          ls -l
+
+      - name: Create the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = $env:GITHUB_REF -replace '^refs/tags/', ''
-          $files = @(Get-ChildItem dist\*.exe) + @(Get-ChildItem dist\*.zip) + @(Get-ChildItem dist\SHA256SUMS.txt)
-          gh release create $tag --title "Mero Chat $tag" --generate-notes @($files.FullName)
+          tag="${GITHUB_REF#refs/tags/}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "Mero Chat $tag" \
+            --notes "Mero Chat $tag for Windows 10 and 11, x64. Installs for the current user, no administrator rights needed. Unofficial client: not made by, endorsed by or affiliated with WhatsApp or Meta." \
+            out/*

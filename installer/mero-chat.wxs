@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Mero Chat, per-user MSI: installs under %LOCALAPPDATA%\Programs, needs no admin.
+     Built by candle/light (WiX 3.14) in CI: see .github/workflows/windows.yml -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="Mero Chat"
+           Language="1033"
+           Version="0.1.0"
+           Manufacturer="Amr Hassan"
+           UpgradeCode="C1A5B7E2-4D3F-4A8B-9E62-7F1D3C8A5B44">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Mero Chat is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="MeroChatIcon" SourceFile="mero-chat.ico" />
+    <Property Id="ARPPRODUCTICON" Value="MeroChatIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/Merohsn/mero-chat" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsDir" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="Mero Chat" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenuDir" Name="Mero Chat" />
+      </Directory>
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="MainExecutable" Guid="3F6B1C24-8D5E-4A97-B3C2-9E4D7A1F6B58" Win64="yes">
+        <File Id="MeroChatExe" Source="target\release\mero-chat.exe" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut" Directory="AppMenuDir" Name="Mero Chat"
+                  Icon="MeroChatIcon" Advertise="no" WorkingDirectory="INSTALLFOLDER" />
+        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="Mero Chat"
+                  Icon="MeroChatIcon" Advertise="no" WorkingDirectory="INSTALLFOLDER" />
+      </Component>
+      <Component Id="Docs" Guid="9D2A7E51-6C4B-4F38-8A1D-2B7C5E9F4A63" Win64="yes">
+        <File Id="Readme" Source="README.md" />
+        <File Id="Licence" Source="LICENSE" />
+        <File Id="Notice" Source="NOTICE.md" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="Mero Chat" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="Docs" />
+    </Feature>
+  </Product>
+</Wix>
