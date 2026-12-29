@@ -4926,7 +4926,7 @@ impl App {
                         info.members = seen.into_iter().enumerate().map(|(i, s)| (s, i == 0)).collect();
                         info.members.push((self.store.me.clone(), true));
                     } else {
-                        info.about = "Hey there! I am using WhatsApp.".into();
+                        info.about = "Using Mero Chat".into();
                     }
                 }
                 self.infos.insert(chat.to_string(), info);

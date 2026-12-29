@@ -725,7 +725,7 @@ impl App {
     /// Your about text, as last fetched.
     pub(super) fn my_about(&self) -> String {
         if self.demo && !self.infos.contains_key(&self.store.me) {
-            return "Hey there! I am using WhatsApp.".into();
+            return "Using Mero Chat".into();
         }
         self.infos.get(&self.store.me).map(|i| i.about.clone()).unwrap_or_default()
     }
