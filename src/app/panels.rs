@@ -435,7 +435,18 @@ impl App {
             Tab::Chats => return false,
             Tab::Calls => ("Calls", "Make voice and video calls to your contacts. Your personal calls are end-to-end encrypted."),
             Tab::Status => ("Share status updates", "Share photos, videos and text that disappear after 24 hours."),
-            Tab::Settings => ("Settings", "Privacy, chats, notifications and more."),
+            // The right side follows the page that is open, so Help does not sit under a
+            // "Settings" heading.
+            Tab::Settings => match &self.side {
+                Side::Page(p) => (p.title(), match p {
+                    Page::Privacy => "Last seen, read receipts, blocked contacts.",
+                    Page::Chats => "Theme, text size, Enter is send.",
+                    Page::Notifications => "Messages, previews, sounds.",
+                    Page::Blocked => "Contacts you have blocked.",
+                    Page::Help => "Version, and where to report a problem.",
+                }),
+                _ => ("Settings", "Privacy, chats, notifications and more."),
+            },
             Tab::Profile => ("Profile", "Your name, photo and about, as your contacts see them."),
         };
         let r = ui.max_rect();
@@ -760,11 +771,16 @@ impl App {
         changed |= switch_row(ui, pal, "Message notifications", "Show notifications for new messages", &mut self.settings.notifications);
         changed |= switch_row(ui, pal, "Show previews", "Show the message text in new message alerts", &mut self.settings.previews);
         changed |= switch_row(ui, pal, "Reaction notifications", "Show notifications when someone reacts to your messages", &mut self.settings.reaction_alerts);
+        let background_note = if crate::store::portable() {
+            "Keep Mero Chat in the tray after you close the window, so notifications still come. A portable copy does not start with Windows."
+        } else {
+            "Keep Mero Chat in the tray after you close the window, and start it with Windows, so notifications still come"
+        };
         if switch_row(
             ui,
             pal,
             "Background notifications",
-            "Keep Mero Chat in the tray after you close the window, and start it with Windows, so notifications still come",
+            background_note,
             &mut self.settings.background,
         ) {
             self.settings.apply_background(ui.ctx(), !self.demo);
