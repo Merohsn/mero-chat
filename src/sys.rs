@@ -224,10 +224,14 @@ pub fn register_notifications() {
     let key = format!(r"Software\Classes\AppUserModelId\{AUMID}");
     set(&key, Some("DisplayName"), TITLE);
     set(&key, Some("IconUri"), &icon.to_string_lossy());
-    if let Ok(exe) = std::env::current_exe() {
-        set(r"Software\Classes\whatsapprs", None, "URL:WhatsApp (Rust)");
-        set(r"Software\Classes\whatsapprs", Some("URL Protocol"), "");
-        set(r"Software\Classes\whatsapprs\shell\open\command", None, &format!("\"{}\" \"%1\"", exe.display()));
+    // The URL protocol points at this exe's path, which changes when a portable copy moves,
+    // so a portable copy does not register one.
+    if !crate::store::portable() {
+        if let Ok(exe) = std::env::current_exe() {
+            set(r"Software\Classes\whatsapprs", None, "URL:WhatsApp (Rust)");
+            set(r"Software\Classes\whatsapprs", Some("URL Protocol"), "");
+            set(r"Software\Classes\whatsapprs\shell\open\command", None, &format!("\"{}\" \"%1\"", exe.display()));
+        }
     }
 }
 
@@ -532,7 +536,9 @@ pub fn set_autostart(on: bool) {
         return;
     }
     use windows_sys::Win32::System::Registry::RegDeleteKeyValueW;
-    if on {
+    // A portable copy leaves nothing outside its own folder, so it never adds itself to the
+    // startup list, and clears an entry an installed copy left behind.
+    if on && !crate::store::portable() {
         if let Ok(exe) = std::env::current_exe() {
             set(RUN_KEY, Some(TITLE), &format!("\"{}\" --background", exe.display()));
         }

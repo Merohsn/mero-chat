@@ -439,7 +439,10 @@ pub fn stage_files(files: Vec<std::path::PathBuf>) -> Staged {
 
 /// Where pasted images are written before they are sent.
 pub fn paste_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("mero-chat-paste")
+    // Inside the data folder, so a portable copy keeps its pasted pictures with it.
+    let d = crate::store::data_dir().join("temp");
+    let _ = std::fs::create_dir_all(&d);
+    d
 }
 
 /// A pasted image, saved as a JPEG (transparent parts become white, like WhatsApp does).

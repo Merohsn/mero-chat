@@ -69,12 +69,46 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist\portable | Out-Null
           Copy-Item target\release\mero-chat.exe dist\portable\
-          Copy-Item README.md, LICENSE, NOTICE.md dist\portable\
-          Compress-Archive -Path dist\portable\* -DestinationPath dist\MeroChat-0.1.0-windows-x64-portable.zip -Force
+          Copy-Item LICENSE, NOTICE.md dist\portable\
+          # The marker is what makes it portable: with it beside the exe, everything the app
+          # saves goes in data\ beside it instead of %APPDATA%\MeroChat.
+          Set-Content -Encoding UTF8 dist\portable\portable.txt "Mero Chat is portable: keep this file beside mero-chat.exe and everything it saves goes in the data folder here, so the whole folder can be moved or carried on a USB stick. Delete this file to use the installed location instead."
+          Compress-Archive -Path dist\portable\* -DestinationPath dist\MeroChat-0.1.0-portable.zip -Force
           Get-ChildItem dist\*.exe, dist\*.zip | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content dist\SHA256SUMS.txt
           Get-Content dist\SHA256SUMS.txt
+
+      - name: Portable test (runs from any folder, then moved)
+        shell: pwsh
+        run: |
+          $a = "$env:RUNNER_TEMP\portA"
+          New-Item -ItemType Directory -Force $a | Out-Null
+          Copy-Item target\release\mero-chat.exe $a
+          Copy-Item dist\portable\portable.txt $a
+          $p = Start-Process "$a\mero-chat.exe" -PassThru
+          Start-Sleep -Seconds 25
+          if ($p.HasExited) { throw "the portable copy exited on its own (code $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          if (-not (Test-Path "$a\data\icon-v2.png")) { throw "no data folder beside the exe; portable mode did not take" }
+          $before = Get-ChildItem "$a\data" -Recurse -File | ForEach-Object { $_.FullName.Substring($a.Length) }
+          Write-Host "portable data folder: $($before -join ', ')"
+          if (Test-Path "$env:APPDATA\MeroChat") { throw "portable mode wrote to %APPDATA%\MeroChat" }
+          $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+          if ($run -and ($run.PSObject.Properties.Name -contains "Mero Chat")) { throw "portable mode added a startup entry" }
+
+          $b = "$env:RUNNER_TEMP\elsewhere\portB"
+          New-Item -ItemType Directory -Force (Split-Path $b) | Out-Null
+          Move-Item $a $b
+          $p = Start-Process "$b\mero-chat.exe" -PassThru
+          Start-Sleep -Seconds 25
+          if ($p.HasExited) { throw "the moved copy exited on its own (code $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          foreach ($f in $before) {
+            if (-not (Test-Path (Join-Path $b $f))) { throw "$f did not survive the move" }
+          }
+          if (Test-Path "$env:APPDATA\MeroChat") { throw "the moved copy wrote to %APPDATA%" }
+          Write-Host "portable: ran in one folder, moved, ran again from the new path, same files, nothing in %APPDATA%"
 
       - uses: actions/upload-artifact@v4
         if: always()

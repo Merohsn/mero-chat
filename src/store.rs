@@ -11,9 +11,33 @@ use std::path::PathBuf;
 /// Most messages kept per chat (newest win). Keeps the file and memory small.
 pub const KEEP_PER_CHAT: usize = 1500;
 
+/// Portable mode: a `portable.txt` file, a `portable` file, or a `data` folder beside the exe
+/// keeps everything in `data` next to it instead of `%APPDATA%\MeroChat`. That is what makes the
+/// folder movable: copy it to a stick, run it from anywhere, and the linked-device session goes
+/// with it. Without one of those markers the app uses `%APPDATA%`.
+pub fn portable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    let data = dir.join("data");
+    if dir.join("portable.txt").is_file() || dir.join("portable").is_file() || data.is_dir() {
+        Some(data)
+    } else {
+        None
+    }
+}
+
+pub fn portable() -> bool {
+    portable_dir().is_some()
+}
+
 pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
-    let d = base.join("MeroChat");
+    let d = match portable_dir() {
+        Some(d) => d,
+        None => {
+            let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
+            base.join("MeroChat")
+        }
+    };
     let _ = std::fs::create_dir_all(&d);
     d
 }

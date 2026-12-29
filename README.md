@@ -16,7 +16,11 @@ The window is the familiar two-pane layout: your chats on the left with search, 
 
 ## Install
 
-`MeroChat-Setup-<version>.exe` or `MeroChat-<version>.msi` from the releases page. It installs for the current user, so it needs no administrator rights. A portable zip is published too.
+`MeroChat-Setup-<version>.exe` or `MeroChat-<version>.msi` from the releases page. It installs for the current user, so it needs no administrator rights.
+
+## Portable
+
+`MeroChat-<version>-portable.zip` runs from any folder with no installer and no admin. Unzip it anywhere and keep `portable.txt` beside `mero-chat.exe`: everything the app saves, chats, media and the linked-device session, goes in a `data` folder next to the exe instead of `%APPDATA%\MeroChat`. Move the whole folder, to a USB stick or another PC, and it opens with the session intact. Delete the folder and nothing is left behind: a portable copy never adds itself to Windows' startup list and never registers the URL protocol. Without `portable.txt` (or a `data` folder beside the exe) the app uses `%APPDATA%\MeroChat`, as the installed copy does.
 
 ## Build from source
 
