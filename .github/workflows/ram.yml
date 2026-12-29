@@ -1,0 +1,87 @@
+name: RAM measurement
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: idle and demo, against WhatsApp Desktop
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1 -Command build
+
+      - name: Measure Mero Chat
+        shell: pwsh
+        run: |
+          . ./scripts/ram.ps1
+          Write-Host "runner: $((Get-CimInstance Win32_ComputerSystem).Model), $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)) GB RAM, $((Get-CimInstance Win32_Processor).NumberOfLogicalProcessors) logical CPUs"
+          # 1. the start screen: no account linked, the QR code waiting
+          Measure-App -Label "Mero Chat, start screen (QR, nothing linked)" -Exe "target\release\mero-chat.exe"
+          # 2. the demo: a chat open, the sample conversations that ship with the app
+          Measure-App -Label "Mero Chat, demo mode, chat open" -Exe "target\release\mero-chat.exe" -Arguments @("--demo", "--open", "Team Rust")
+
+      - name: Official WhatsApp Desktop, for comparison
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          . ./scripts/ram.ps1
+          try {
+            winget install --id 9NKSQGP7F2NH --source msstore --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-String | Write-Host
+          } catch { Write-Host "winget install failed: $_" }
+          $pkg = Get-AppxPackage -Name "*WhatsApp*" | Select-Object -First 1
+          if (-not $pkg) { Write-Host "WhatsApp Desktop is not installed on this runner; no comparison number."; exit 0 }
+          $exe = Join-Path $pkg.InstallLocation "WhatsApp.exe"
+          Write-Host "WhatsApp at $exe, version $($pkg.Version)"
+          Measure-App -Label "WhatsApp Desktop, start screen (QR, nothing linked)" -Exe $exe
+
+      - name: Where the numbers came from
+        if: always()
+        shell: pwsh
+        run: |
+          Write-Host "private working set = Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate (what Task Manager's Memory column shows)"
+          Write-Host "commit = Process.PrivateMemorySize64"
+          Write-Host "demo mode holds about 45 messages in 7 chats; a few-hundred-message history needs a linked account"
+
+  soak:
+    name: one hour idle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --no-self-update
+          rustup default stable-x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - name: Build
+        shell: pwsh
+        run: ./build.ps1 -Command build
+      - name: Sit on the start screen for an hour
+        shell: pwsh
+        run: |
+          . ./scripts/ram.ps1
+          $p = Start-App -Exe "target\release\mero-chat.exe"
+          Start-Sleep -Seconds 60
+          if ($p.HasExited) { throw "the app exited on its own" }
+          for ($m = 0; $m -le 60; $m += 5) {
+            $s = Snap -Process $p
+            Write-Host ("  minute {0,2}  private {1,7} MB   working set {2,7} MB   commit {3,7} MB   handles {4,5}" -f $m, $s.PrivateWorkingSetMB, $s.WorkingSetMB, $s.CommitMB, $s.Handles)
+            if ($m -lt 60) { Start-Sleep -Seconds 300 }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
