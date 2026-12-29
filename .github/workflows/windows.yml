@@ -48,7 +48,7 @@ jobs:
           ./target/release/mero-chat.exe --demo --open "Dana Levi"
           $env:WRS_SCRIPT = "0.6:s:03-empty-state;1.2:q"
           ./target/release/mero-chat.exe --demo
-          $env:WRS_SCRIPT = "0.6:c:40,720;1.2:s:04-settings;1.6:c:200,520;2.2:s:05-about;2.5:q"
+          $env:WRS_SCRIPT = "1.0:c:40,720;1.8:s:04-settings;2.4:c:200,526;3.0:s:05-about;3.4:q"
           ./target/release/mero-chat.exe --demo
           Get-ChildItem $shots | Select-Object Name, Length
 

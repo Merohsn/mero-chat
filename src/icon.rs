@@ -13,11 +13,13 @@ fn rounded_rect(p: V, c: V, h: V, r: f32) -> f32 {
 }
 
 /// Approximate signed distance to an ellipse.
+#[allow(dead_code)]
 fn ellipse(p: V, c: V, r: V) -> f32 {
     (len((p.0 - c.0) / r.0, (p.1 - c.1) / r.1) - 1.0) * r.0.min(r.1)
 }
 
 /// Signed distance to a triangle.
+#[allow(dead_code)]
 fn triangle(p: V, a: V, b: V, c: V) -> f32 {
     let edge = |a: V, b: V| {
         let (ex, ey) = (b.0 - a.0, b.1 - a.1);
@@ -41,6 +43,7 @@ fn segment(p: V, a: V, b: V, r: f32) -> f32 {
 }
 
 /// Union that rounds the seam between two shapes over `k` units.
+#[allow(dead_code)]
 fn smooth_union(a: f32, b: f32, k: f32) -> f32 {
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
     b + (a - b) * h - k * h * (1.0 - h)
@@ -62,7 +65,7 @@ fn over(dst: &mut [f32; 4], col: [f32; 3], a: f32) {
 }
 
 /// RGBA pixels of the `size`×`size` app icon: a rounded green tile with a soft gradient and
-/// a white chat bubble holding a green M. Shapes are signed-distance fields, so every
+/// a white message card holding a green M. Shapes are signed-distance fields, so every
 /// size gets anti-aliased edges without supersampling.
 pub fn rgba(size: usize) -> (Vec<u8>, u32, u32) {
     draw(size, true)
@@ -76,12 +79,6 @@ pub fn draw(size: usize, dots: bool) -> (Vec<u8>, u32, u32) {
     let k = 64.0 / size as f32; // design units per pixel (the design is 64×64)
     let cover = |d: f32| (0.5 - d / k).clamp(0.0, 1.0);
     let small = size <= 24;
-    // the bubble: an ellipse with a curved tail at the bottom left
-    let bubble = |p: V| {
-        let body = ellipse(p, (32.0, 30.5), (20.0, 17.5));
-        let tail = triangle(p, (13.5, 50.0), (17.5, 38.5), (26.5, 45.0)) - 0.8;
-        smooth_union(body, tail, 5.0)
-    };
     let top = [0x5c as f32, 0xe6 as f32, 0x8f as f32];
     let bottom = [0x0b as f32, 0x93 as f32, 0x55 as f32];
     let dot_col = DOTS.3.map(|c| c as f32);
@@ -101,20 +98,23 @@ pub fn draw(size: usize, dots: bool) -> (Vec<u8>, u32, u32) {
                 col = mix(col, [255.0; 3], glow * glow * 0.22);
             }
             over(&mut c, col, cover(tile));
+            // the mark: a white message card with Mero's M in it. No bubble tail and no
+            // handset, so it does not read as WhatsApp's own icon.
+            let card = rounded_rect(p, (32.0, 31.5), (19.5, 15.5), 6.5);
             if !small {
-                // soft shadow under the bubble
-                let s = bubble((p.0, p.1 - 2.2));
+                // soft shadow under the card
+                let s = rounded_rect((p.0, p.1 - 2.2), (32.0, 31.5), (19.5, 15.5), 6.5);
                 let a = (1.0 - (s + 1.0) / 4.0).clamp(0.0, 1.0);
                 over(&mut c, [0.0, 60.0, 30.0], a * a * 0.28 * cover(tile));
             }
-            over(&mut c, [255.0; 3], cover(bubble(p)));
+            over(&mut c, [255.0; 3], cover(card));
             if dots {
-                // Mero's mark: an "M" in the green of the tile, inside the white bubble.
-                let m_r = if small { dot_r } else { 2.6 };
-                let mut m = segment(p, (23.5, 41.5), (23.5, 21.0), m_r);
-                m = m.min(segment(p, (40.5, 41.5), (40.5, 21.0), m_r));
-                m = m.min(segment(p, (23.5, 21.0), (32.0, 33.5), m_r));
-                m = m.min(segment(p, (40.5, 21.0), (32.0, 33.5), m_r));
+                // Mero's mark: an "M" in the green of the tile, inside the white card.
+                let m_r = if small { dot_r } else { 2.9 };
+                let mut m = segment(p, (24.0, 40.5), (24.0, 22.5), m_r);
+                m = m.min(segment(p, (40.0, 40.5), (40.0, 22.5), m_r));
+                m = m.min(segment(p, (24.0, 22.5), (32.0, 33.0), m_r));
+                m = m.min(segment(p, (40.0, 22.5), (32.0, 33.0), m_r));
                 over(&mut c, dot_col, cover(m));
             }
             let i = (y * size + x) * 4;
