@@ -6996,7 +6996,7 @@ impl App {
         p.text(
             pos2(r.center().x, r.bottom() - 58.0),
             Align2::CENTER_CENTER,
-            "WhatsApp-rs · an unofficial native client, no browser engine",
+            "Mero Chat · an unofficial native client, no browser engine",
             font(12.0),
             pal.dim.gamma_multiply(a * 0.8),
         );
@@ -9181,7 +9181,7 @@ impl App {
                 let close = Self::modal(pal, ctx, "logout", 380.0, |ui| {
                     ui.label(egui::RichText::new("Log out?").font(bold(16.0)).color(pal.text));
                     ui.add_space(8.0);
-                    ui.label(egui::RichText::new("Your phone stays signed in. To use WhatsApp-rs again, link it with the QR code.").font(font(14.0)).color(pal.dim));
+                    ui.label(egui::RichText::new("Your phone stays signed in. To use Mero Chat again, link it with the QR code.").font(font(14.0)).color(pal.dim));
                     ui.add_space(16.0);
                     ui.allocate_ui_with_layout(vec2(ui.available_width(), 36.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         yes = ui.add(egui::Button::new(egui::RichText::new("Log out").font(bold(14.0)).color(Color32::WHITE)).fill(pal.danger).min_size(vec2(96.0, 34.0)).corner_radius(17.0)).clicked();

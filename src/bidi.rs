@@ -927,7 +927,7 @@ mod tests {
         let texts = [
             "Call me when you can",
             "שלום מתוק, איך היה היום?",
-            "היה טוב, סיימתי את ה-README של whatsapp-rs סוף סוף",
+            "היה טוב, סיימתי את ה-README של mero-chat סוף סוף",
             "שלום לכולם ❤️ מה נשמע? 👍🏽",
             "תסתכל על https://example.com/page זה מגניב",
             "a long English line that has to wrap onto a few rows in a narrow bubble",

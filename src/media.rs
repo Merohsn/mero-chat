@@ -277,7 +277,7 @@ pub fn save_video_preview(key: &str, path: &std::path::Path) -> bool {
 }
 
 /// Where a received photo, video or file is kept once opened in the app, so it opens again
-/// without the network: `%APPDATA%\whatsapp-rs\media\<chat_id>.<ext>`. Downloads only gets
+/// without the network: `%APPDATA%\MeroChat\media\<chat_id>.<ext>`. Downloads only gets
 /// a copy when asked.
 pub fn cache_file(key: &str, name: &str, kind: crate::store::Kind) -> PathBuf {
     use crate::store::Kind;
@@ -361,7 +361,7 @@ pub fn is_audio_name(name: &str) -> bool {
     matches!(ext_of(name).as_str(), "mp3" | "m4a" | "aac" | "ogg" | "opus" | "oga" | "wav" | "flac")
 }
 
-/// Where a photo's bubble-sized copy is kept: `%APPDATA%\whatsapp-rs\previews\<chat_id>.jpg`.
+/// Where a photo's bubble-sized copy is kept: `%APPDATA%\MeroChat\previews\<chat_id>.jpg`.
 pub fn preview_path(key: &str) -> PathBuf {
     let dir = crate::store::data_dir().join("previews");
     let _ = std::fs::create_dir_all(&dir);
@@ -388,7 +388,7 @@ fn write_preview(key: &str, jpg: &[u8]) -> bool {
     std::fs::write(&tmp, jpg).is_ok() && std::fs::rename(&tmp, &path).is_ok()
 }
 
-/// Where a sticker is cached: `%APPDATA%\whatsapp-rs\stickers\<sha256>.webp`.
+/// Where a sticker is cached: `%APPDATA%\MeroChat\stickers\<sha256>.webp`.
 pub fn sticker_path(hash: &str) -> std::path::PathBuf {
     let dir = crate::store::data_dir().join("stickers");
     let _ = std::fs::create_dir_all(&dir);
@@ -439,7 +439,7 @@ pub fn stage_files(files: Vec<std::path::PathBuf>) -> Staged {
 
 /// Where pasted images are written before they are sent.
 pub fn paste_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("whatsapp-rs-paste")
+    std::env::temp_dir().join("mero-chat-paste")
 }
 
 /// A pasted image, saved as a JPEG (transparent parts become white, like WhatsApp does).
@@ -638,7 +638,7 @@ mod tests {
 /// A picture made square (the middle of it) and `side` pixels big, as a JPEG: what WhatsApp
 /// takes for profile and group photos.
 pub fn square_jpeg(bytes: &[u8], side: u32) -> Result<Vec<u8>, String> {
-    let img = image::load_from_memory(bytes).map_err(|_| "That file isn't a picture WhatsApp-rs can read.".to_string())?;
+    let img = image::load_from_memory(bytes).map_err(|_| "That file isn't a picture Mero Chat can read.".to_string())?;
     let (w, h) = (img.width(), img.height());
     let k = w.min(h);
     let sq = img.crop_imm((w - k) / 2, (h - k) / 2, k, k);

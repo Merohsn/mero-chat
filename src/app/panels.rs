@@ -764,7 +764,7 @@ impl App {
             ui,
             pal,
             "Background notifications",
-            "Keep WhatsApp-rs in the tray after you close the window, and start it with Windows, so notifications still come",
+            "Keep Mero Chat in the tray after you close the window, and start it with Windows, so notifications still come",
             &mut self.settings.background,
         ) {
             self.settings.apply_background(ui.ctx(), !self.demo);
@@ -1080,19 +1080,25 @@ impl App {
         }
         ui.add_space(10.0);
         ui.vertical_centered(|ui| {
-            ui.label(egui::RichText::new("WhatsApp-rs").font(bold(20.0)).color(pal.text));
+            ui.label(egui::RichText::new("Mero Chat").font(bold(20.0)).color(pal.text));
             ui.label(egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).font(font(14.0)).color(pal.dim));
         });
         ui.add_space(14.0);
         let w = ui.available_width() - 56.0;
         indented(ui, 28.0, w, |ui| {
-            ui.add(egui::Label::new(egui::RichText::new("A native WhatsApp client for Windows, written in Rust: no browser engine inside. It is unofficial, and not made by or affiliated with WhatsApp or Meta.").font(font(14.0)).color(pal.dim)).wrap());
+            ui.add(egui::Label::new(egui::RichText::new("A native WhatsApp client for Windows, written in Rust, with no browser engine inside. Unofficial: not made by, endorsed by or affiliated with WhatsApp or Meta. WhatsApp does not allow unofficial clients and may restrict or ban an account that uses one.").font(font(14.0)).color(pal.dim)).wrap());
+        });
+        ui.add_space(12.0);
+        indented(ui, 28.0, w, |ui| {
+            ui.label(egui::RichText::new("Built by Amr Hassan").font(font(14.0)).color(pal.text));
+            ui.label(egui::RichText::new("amrhassan23@yahoo.com").font(font(14.0)).color(pal.accent));
+            ui.label(egui::RichText::new("@AmrHassanESL").font(font(14.0)).color(pal.accent));
         });
         ui.add_space(14.0);
         for (ic, title, url) in [
-            ("\u{E71B}", "Website and source code", "https://github.com/Daniel-Geron/Whatsapp-rs"),
-            ("\u{E7BA}", "Report a problem", "https://github.com/Daniel-Geron/Whatsapp-rs/issues"),
-            ("\u{E8A5}", "Licence", "https://github.com/Daniel-Geron/Whatsapp-rs/blob/main/LICENSE"),
+            ("\u{E71B}", "Website and source code", "https://github.com/Merohsn/mero-chat"),
+            ("\u{E7BA}", "Report a problem", "https://github.com/Merohsn/mero-chat/issues"),
+            ("\u{E8A5}", "Licence", "https://github.com/Merohsn/mero-chat/blob/main/LICENSE"),
         ] {
             if settings_row(ui, pal, ic, title, "", pal.text).on_hover_text(url).clicked() {
                 crate::links::open(url);

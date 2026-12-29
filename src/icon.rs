@@ -32,6 +32,14 @@ fn triangle(p: V, a: V, b: V, c: V) -> f32 {
     if inside { -d } else { d }
 }
 
+/// Signed distance to a thick line from `a` to `b` with radius `r`.
+fn segment(p: V, a: V, b: V, r: f32) -> f32 {
+    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+    let (wx, wy) = (p.0 - a.0, p.1 - a.1);
+    let t = ((wx * ex + wy * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
+    len(wx - ex * t, wy - ey * t) - r
+}
+
 /// Union that rounds the seam between two shapes over `k` units.
 fn smooth_union(a: f32, b: f32, k: f32) -> f32 {
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
@@ -54,13 +62,13 @@ fn over(dst: &mut [f32; 4], col: [f32; 3], a: f32) {
 }
 
 /// RGBA pixels of the `size`×`size` app icon: a rounded green tile with a soft gradient and
-/// a white chat bubble holding three green dots. Shapes are signed-distance fields, so every
+/// a white chat bubble holding a green M. Shapes are signed-distance fields, so every
 /// size gets anti-aliased edges without supersampling.
 pub fn rgba(size: usize) -> (Vec<u8>, u32, u32) {
     draw(size, true)
 }
 
-/// Where the three dots sit in the 64×64 design: x centres, y centre, radius and colour. The
+/// Where the welcome screen's three dots sit in the 64×64 design: x centres, y centre, radius and colour. The
 /// welcome screen draws the icon without them ([`draw`] with `dots: false`) and animates them.
 pub const DOTS: ([f32; 3], f32, f32, [u8; 3]) = ([22.5, 32.0, 41.5], 30.5, 3.4, [0x12, 0xa1, 0x5c]);
 
@@ -100,8 +108,14 @@ pub fn draw(size: usize, dots: bool) -> (Vec<u8>, u32, u32) {
                 over(&mut c, [0.0, 60.0, 30.0], a * a * 0.28 * cover(tile));
             }
             over(&mut c, [255.0; 3], cover(bubble(p)));
-            for dx in DOTS.0.into_iter().filter(|_| dots) {
-                over(&mut c, dot_col, cover(len(p.0 - dx, p.1 - DOTS.1) - dot_r));
+            if dots {
+                // Mero's mark: an "M" in the green of the tile, inside the white bubble.
+                let m_r = if small { dot_r } else { 2.6 };
+                let mut m = segment(p, (23.5, 41.5), (23.5, 21.0), m_r);
+                m = m.min(segment(p, (40.5, 41.5), (40.5, 21.0), m_r));
+                m = m.min(segment(p, (23.5, 21.0), (32.0, 33.5), m_r));
+                m = m.min(segment(p, (40.5, 21.0), (32.0, 33.5), m_r));
+                over(&mut c, dot_col, cover(m));
             }
             let i = (y * size + x) * 4;
             for j in 0..3 {

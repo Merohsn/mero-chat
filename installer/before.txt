@@ -1,0 +1,7 @@
+Mero Chat is an unofficial WhatsApp client for Windows.
+
+It is not made by, endorsed by or affiliated with WhatsApp or Meta. WhatsApp's Terms of
+Service do not allow unofficial clients, so linking a number to this program may get that
+number restricted or banned. Use a number you can afford to lose while you are testing.
+
+Mero Chat installs for the current user only and needs no administrator rights.

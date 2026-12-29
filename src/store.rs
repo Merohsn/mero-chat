@@ -13,7 +13,7 @@ pub const KEEP_PER_CHAT: usize = 1500;
 
 pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into());
-    let d = base.join("whatsapp-rs");
+    let d = base.join("MeroChat");
     let _ = std::fs::create_dir_all(&d);
     d
 }

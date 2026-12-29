@@ -48,7 +48,7 @@ fn main() {
     let (rgba, width, height) = icon::rgba(64);
     let viewport = egui::ViewportBuilder::default()
         .with_title(sys::TITLE)
-        .with_app_id("whatsapp-rs")
+        .with_app_id("merochat")
         .with_inner_size([1200.0, 800.0])
         .with_min_inner_size([720.0, 480.0])
         .with_icon(egui::IconData { rgba, width, height });

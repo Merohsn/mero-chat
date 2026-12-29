@@ -1,4 +1,4 @@
-//! Embeds the app icon in whatsapp.exe (shown by Explorer, the taskbar and shortcuts).
+//! Embeds the app icon in mero-chat.exe (shown by Explorer, the taskbar and shortcuts).
 //! The icon is drawn by `src/icon.rs`, packed into a Windows `.res` file here and passed to the
 //! linker, so no image files, `rc.exe` or extra crates are needed.
 

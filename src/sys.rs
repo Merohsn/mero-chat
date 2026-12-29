@@ -9,8 +9,8 @@ use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyV
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, SetForegroundWindow, ShowWindow};
 
-pub const TITLE: &str = "WhatsApp-rs";
-const AUMID: &str = "whatsapp-rs.Messages";
+pub const TITLE: &str = "Mero Chat";
+const AUMID: &str = "MeroChat.Messages";
 
 /// Set by `--demo` with `WRS_HEADLESS=<folder>`: automated UI tests without a window. Nothing
 /// may then reach the PC (dialogs, sounds, notifications, the browser, the microphone); what
@@ -435,7 +435,7 @@ pub fn hide_call_notification() {
     }
 }
 
-/// The open window; its title may start with an unread count, "(3) WhatsApp-rs".
+/// The open window; its title may start with an unread count, "(3) Mero Chat".
 fn find_main_window() -> windows_sys::Win32::Foundation::HWND {
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowTextW};
@@ -466,7 +466,7 @@ fn find_main_window() -> windows_sys::Win32::Foundation::HWND {
 /// `show`, brings its window to the front, even if it was hidden in the background).
 pub fn claim_main_instance(show: bool) -> bool {
     unsafe {
-        let name = wide("whatsapp-rs-main-window");
+        let name = wide("mero-chat-main-window");
         // the handle is deliberately never closed: it lives as long as the process
         let _ = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if GetLastError() == windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS {
@@ -708,7 +708,7 @@ unsafe extern "system" fn tray_proc(hwnd: windows_sys::Win32::Foundation::HWND, 
                     }
                     WM_RBUTTONUP | WM_CONTEXTMENU => {
                         let menu = CreatePopupMenu();
-                        let open = wide("Open WhatsApp-rs");
+                        let open = wide("Open Mero Chat");
                         let quit = wide("Quit");
                         AppendMenuW(menu, MF_STRING, CMD_OPEN, open.as_ptr());
                         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
@@ -771,7 +771,7 @@ fn tray_thread() {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     unsafe {
         let inst = GetModuleHandleW(std::ptr::null());
-        let class = wide("whatsapp-rs-tray");
+        let class = wide("mero-chat-tray");
         let mut wc: WNDCLASSW = std::mem::zeroed();
         wc.lpfnWndProc = Some(tray_proc);
         wc.hInstance = inst;

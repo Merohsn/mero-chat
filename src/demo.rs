@@ -214,7 +214,7 @@ pub fn store() -> Store {
     let mut c = Chat { id: mom.into(), ..Default::default() };
     if !english {
         c.upsert(mk(false, mom, 9 * day + 300, "שלום מתוק, איך היה היום?"));
-        c.upsert(mk(true, "", 9 * day + 200, "היה טוב, סיימתי את ה-README של whatsapp-rs סוף סוף"));
+        c.upsert(mk(true, "", 9 * day + 200, "היה טוב, סיימתי את ה-README של mero-chat סוף סוף"));
     }
     c.upsert(mk(false, mom, 9 * day, "Call me when you can ❤️"));
     let mut m = mk(true, "", 9 * day - 100, "Will do, Mom");

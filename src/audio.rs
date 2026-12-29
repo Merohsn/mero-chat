@@ -230,7 +230,7 @@ pub fn encode_ogg_opus(pcm: &[f32]) -> Result<Vec<u8>, String> {
     head.extend_from_slice(&0i16.to_le_bytes()); // gain
     head.push(0); // mapping family
     w.write_packet(head, serial, End::EndPage, 0).map_err(|e| e.to_string())?;
-    let vendor = b"whatsapp-rs";
+    let vendor = b"mero-chat";
     let mut tags = b"OpusTags".to_vec();
     tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
     tags.extend_from_slice(vendor);

@@ -1,4 +1,4 @@
-﻿# Builds target\release\whatsapp.exe.
+﻿# Builds target\release\mero-chat.exe.
 # Needs Rust (https://rustup.rs) and the MSVC C++ build tools.
 # Picks a Visual Studio install that actually has the x64 desktop libraries, which
 # avoids "LNK1104: cannot open file 'msvcrt.lib'" when another install lacks them.

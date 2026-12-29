@@ -1,12 +1,12 @@
 [package]
-name = "whatsapp-rs"
-version = "0.2.11"
+name = "mero-chat"
+version = "0.1.0"
 edition = "2024"
-description = "A lightweight native WhatsApp client for Windows. No Electron, no browser engine."
+description = "Mero Chat: a lightweight native WhatsApp client for Windows. No Electron, no browser engine. Unofficial, not affiliated with WhatsApp or Meta."
 license = "MIT"
 
 [[bin]]
-name = "whatsapp"
+name = "mero-chat"
 path = "src/main.rs"
 
 [dependencies]
@@ -63,7 +63,7 @@ codegen-units = 16
 strip = true
 panic = "unwind"
 
-# Published releases (`.\build.ps1 -Dist`, target\dist\whatsapp.exe): the whole program
+# Published releases (`.\build.ps1 -Dist`, target\dist\mero-chat.exe): the whole program
 # optimised as one piece. Slower to build, a little smaller and faster.
 [profile.dist]
 inherits = "release"
