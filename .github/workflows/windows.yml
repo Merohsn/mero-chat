@@ -44,13 +44,17 @@ jobs:
           $shots = "$env:RUNNER_TEMP\shots"
           New-Item -ItemType Directory -Force $shots | Out-Null
           $env:WRS_HEADLESS = $shots
-          $env:WRS_SCRIPT = "0.6:s:01-chat-open;1.2:s:02-chat-open"
-          ./target/release/mero-chat.exe --demo --open "Dana Levi"
-          $env:WRS_SCRIPT = "0.6:s:03-empty-state;1.2:q"
-          ./target/release/mero-chat.exe --demo
-          $env:WRS_SCRIPT = "1.0:c:40,720;1.8:s:04-settings;2.4:c:200,526;3.0:s:05-about;3.4:q"
-          ./target/release/mero-chat.exe --demo
-          Get-ChildItem $shots | Select-Object Name, Length
+          function Shot($name, $script, [string[]]$arguments) {
+            $env:WRS_SCRIPT = $script
+            & ./target/release/mero-chat.exe @arguments
+            Write-Host "$name exit=$LASTEXITCODE"
+          }
+          Shot "chat"     "0.6:s:01-chat-open;1.2:s:02-chat-open" @("--demo", "--open", "Dana Levi")
+          Shot "empty"    "0.6:s:03-empty-state;1.2:q"            @("--demo")
+          Shot "settings" "0.8:s:04-settings;1.2:q"               @("--demo", "--show", "settings")
+          Shot "about"    "0.8:s:05-about;1.2:q"                  @("--demo", "--show", "help")
+          Get-ChildItem $shots | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+          if (-not (Test-Path "$shots\05-about.png")) { throw "the About screenshot was not written" }
 
       - name: Installer (Inno Setup)
         shell: pwsh

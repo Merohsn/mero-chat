@@ -44,9 +44,21 @@ jobs:
           } catch { Write-Host "winget install failed: $_" }
           $pkg = Get-AppxPackage -Name "*WhatsApp*" | Select-Object -First 1
           if (-not $pkg) { Write-Host "WhatsApp Desktop is not installed on this runner; no comparison number."; exit 0 }
-          $exe = Join-Path $pkg.InstallLocation "WhatsApp.exe"
-          Write-Host "WhatsApp at $exe, version $($pkg.Version)"
-          Measure-App -Label "WhatsApp Desktop, start screen (QR, nothing linked)" -Exe $exe
+          Write-Host "WhatsApp Desktop $($pkg.Version) at $($pkg.InstallLocation)"
+          Start-Process "shell:AppsFolder\$($pkg.PackageFamilyName)!App"
+          Start-Sleep -Seconds 60
+          $procs = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($pkg.InstallLocation, 'OrdinalIgnoreCase') }
+          if (-not $procs) { Write-Host "WhatsApp Desktop did not stay running on this runner; no comparison number."; exit 0 }
+          for ($i = 0; $i -lt 6; $i++) {
+            $procs = Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($pkg.InstallLocation, 'OrdinalIgnoreCase') }
+            $rows = foreach ($p in $procs) { Snap -Process $p }
+            $priv = ($rows | Measure-Object -Property PrivateWorkingSetMB -Sum).Sum
+            $ws   = ($rows | Measure-Object -Property WorkingSetMB -Sum).Sum
+            $cm   = ($rows | Measure-Object -Property CommitMB -Sum).Sum
+            Write-Host ("  {0,4}s  private {1,7} MB   working set {2,7} MB   commit {3,7} MB   over {4} processes" -f (60 + $i * 10), [math]::Round($priv,1), [math]::Round($ws,1), [math]::Round($cm,1), $procs.Count)
+            Start-Sleep -Seconds 10
+          }
+          $procs | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: Where the numbers came from
         if: always()
