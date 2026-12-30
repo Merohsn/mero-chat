@@ -11,6 +11,52 @@ use whatsapp_rust::prelude::*;
 use whatsapp_rust::wacore_binary::JidExt;
 use whatsapp_rust::types::events::Event;
 use whatsapp_rust::types::presence::{ChatActivity, PresenceStatus, ReceiptType};
+
+/// The stealth switches, ported from Mero Chat for Android: what other people are allowed to
+/// see, enforced here so every caller obeys them without knowing they exist.
+pub mod stealth {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Mutex;
+
+    pub const GHOST: u8 = 1 << 0;
+    pub const HIDE_READ: u8 = 1 << 1;
+    pub const HIDE_PLAYED: u8 = 1 << 2;
+    pub const HIDE_TYPING: u8 = 1 << 3;
+    pub const HIDE_FORWARDED: u8 = 1 << 4;
+    /// Receipts are hidden, but go out once he replies ("blue ticks after reply").
+    pub const BLUE_AFTER: u8 = 1 << 5;
+
+    static BITS: AtomicU8 = AtomicU8::new(0);
+    /// Receipts held back while receipts are hidden: (chat, ids), so a reply can release them.
+    static HELD: Mutex<Vec<(String, Vec<(String, String, String)>)>> = Mutex::new(Vec::new());
+
+    pub fn set(bits: u8) {
+        BITS.store(bits, Ordering::Relaxed);
+        if bits & HIDE_READ == 0 {
+            HELD.lock().unwrap().clear();
+        }
+    }
+
+    pub fn on(bit: u8) -> bool {
+        BITS.load(Ordering::Relaxed) & bit != 0
+    }
+
+    pub fn hold(chat: &str, ids: Vec<(String, String, String)>) {
+        let mut held = HELD.lock().unwrap();
+        match held.iter_mut().find(|(c, _)| c == chat) {
+            Some((_, list)) => list.extend(ids),
+            None => held.push((chat.to_string(), ids)),
+        }
+    }
+
+    pub fn release(chat: &str) -> Vec<(String, String, String)> {
+        let mut held = HELD.lock().unwrap();
+        match held.iter().position(|(c, _)| c == chat) {
+            Some(i) => held.remove(i).1,
+            None => Vec::new(),
+        }
+    }
+}
 use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType, UploadOptions};
 
 mod calls;
@@ -341,6 +387,7 @@ impl Conn {
     }
 
     pub fn send_text(&self, chat: String, id: String, text: String, quote: Option<(Quote, bool)>, mentions: Vec<String>, link: Option<crate::store::LinkPreview>, ephemeral: u32) {
+        self.flush_held(&chat);
         let Some(client) = self.client() else { return };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
@@ -373,6 +420,7 @@ impl Conn {
 
     /// Uploads a file and sends it as a photo (images) or a document.
     pub fn send_file(&self, chat: String, id: String, path: PathBuf, caption: String, ephemeral: u32) {
+        self.flush_held(&chat);
         let Some(client) = self.client() else { return };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
@@ -498,6 +546,18 @@ impl Conn {
     /// came from: its private ID (`via`) when it had one, else the chat (and, in groups, the
     /// sender). Your phone matches the receipt to its own chat by that address.
     pub fn mark_read(&self, chat: String, ids: Vec<(String, String, String)>) {
+        if stealth::on(stealth::HIDE_READ) {
+            // Held, not dropped: with "blue ticks after reply" they go out when he answers.
+            if stealth::on(stealth::BLUE_AFTER) {
+                stealth::hold(&chat, ids);
+            }
+            return;
+        }
+        self.mark_read_now(chat, ids);
+    }
+
+    /// Sends the receipts whether or not they are hidden (the reply flush).
+    pub fn mark_read_now(&self, chat: String, ids: Vec<(String, String, String)>) {
         let Some(client) = self.client() else { return };
         self.rt.spawn(async move {
             for ((to, who), ids) in read_groups(&chat, ids) {
@@ -513,9 +573,24 @@ impl Conn {
         });
     }
 
+    /// "Blue ticks after reply": once he answers in this chat, the receipts held back while
+    /// they were hidden go out, so the sender sees them turn blue at the moment he replies.
+    fn flush_held(&self, chat: &str) {
+        if !stealth::on(stealth::BLUE_AFTER) {
+            return;
+        }
+        let ids = stealth::release(chat);
+        if !ids.is_empty() {
+            self.mark_read_now(chat.to_string(), ids);
+        }
+    }
+
     /// Says voice messages were listened to (the sender's blue microphone, and your phone
     /// stops showing them as new), addressed like read receipts.
     pub fn mark_played(&self, chat: String, ids: Vec<(String, String, String)>) {
+        if stealth::on(stealth::HIDE_PLAYED) {
+            return;
+        }
         let Some(client) = self.client() else { return };
         self.rt.spawn(async move {
             for ((to, who), ids) in read_groups(&chat, ids) {
@@ -531,6 +606,9 @@ impl Conn {
 
     /// Shows you as online (window in front) or offline to your contacts and phone.
     pub fn set_online(&self, on: bool) {
+        // Ghost mode: never available, whatever the window is doing. Unavailable is sent the
+        // whole time, so contacts see him offline and his last seen stops moving.
+        let on = on && !stealth::on(stealth::GHOST);
         WANT_ONLINE.store(on, Ordering::Relaxed);
         let Some(client) = self.client() else { return };
         self.rt.spawn(async move {
@@ -542,6 +620,9 @@ impl Conn {
     }
 
     pub fn typing(&self, chat: String, on: bool) {
+        if on && stealth::on(stealth::HIDE_TYPING) {
+            return;
+        }
         let Some(client) = self.client() else { return };
         self.rt.spawn(async move {
             let Ok(j) = chat.parse::<Jid>() else { return };
@@ -595,6 +676,7 @@ impl Conn {
 
     /// Sends a sticker from the local sticker cache.
     pub fn send_sticker(&self, chat: String, id: String, hash: String, ephemeral: u32) {
+        self.flush_held(&chat);
         let Some(client) = self.client() else { return };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
@@ -986,7 +1068,9 @@ impl Conn {
                             Err(_) => continue,
                         }
                     };
-                    mark_forwarded(&mut m, *score);
+                    if !stealth::on(stealth::HIDE_FORWARDED) {
+                        mark_forwarded(&mut m, *score);
+                    }
                     let id = client.generate_message_id().to_string();
                     if let Some(Item::New(mut local)) = convert(&m, id.clone(), true, String::new(), String::new(), now()) {
                         local.status = Status::Pending;
@@ -1127,6 +1211,7 @@ impl Conn {
 
     /// Sends a recorded voice message (Opus in Ogg, like the phones send).
     pub fn send_voice(&self, chat: String, id: String, voice: crate::audio::Voice, ephemeral: u32) {
+        self.flush_held(&chat);
         let Some(client) = self.client() else { return };
         let tx = self.tx.clone();
         let wake = self.wake.clone();

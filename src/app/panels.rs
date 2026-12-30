@@ -23,6 +23,7 @@ pub(super) enum Page {
     Notifications,
     Chats,
     Privacy,
+    Stealth,
     Blocked,
     Help,
 }
@@ -33,6 +34,7 @@ impl Page {
             Page::Notifications => "Notifications",
             Page::Chats => "Chats",
             Page::Privacy => "Privacy",
+            Page::Stealth => "Stealth",
             Page::Blocked => "Blocked contacts",
             Page::Help => "Help",
         }
@@ -440,6 +442,7 @@ impl App {
             Tab::Settings => match &self.side {
                 Side::Page(p) => (p.title(), match p {
                     Page::Privacy => "Last seen, read receipts, blocked contacts.",
+                    Page::Stealth => "Ghost mode, receipts, typing, deleted messages.",
                     Page::Chats => "Theme, text size, Enter is send.",
                     Page::Notifications => "Messages, previews, sounds.",
                     Page::Blocked => "Contacts you have blocked.",
@@ -675,6 +678,7 @@ impl App {
             ui.add_space(6.0);
             for (ic, title, sub, page) in [
                 ("\u{E72E}", "Privacy", "Last seen, read receipts, blocked contacts", Some(Page::Privacy)),
+                ("\u{E8D7}", "Stealth", "Ghost mode, receipts, typing, deleted messages", Some(Page::Stealth)),
                 ("\u{E8BD}", "Chats", "Theme, text size, Enter is send", Some(Page::Chats)),
                 ("\u{EA8F}", "Notifications", "Messages, previews, sounds", Some(Page::Notifications)),
                 ("\u{E765}", "Keyboard shortcuts", "Quick actions", None),
@@ -741,6 +745,7 @@ impl App {
                 Page::Notifications => changed = self.notifications_page(ui),
                 Page::Chats => changed = self.chats_page(ui),
                 Page::Privacy => self.privacy_page(ui),
+                Page::Stealth => changed = self.stealth_page(ui),
                 Page::Blocked => self.blocked_page(ui, actions),
                 Page::Help => self.help_page(ui),
             }
@@ -1072,6 +1077,70 @@ impl App {
             ui.add_space(28.0);
             ui.add(egui::Label::new(egui::RichText::new("Blocked contacts can't call you or send you messages. Click one to unblock it.").font(font(13.0)).color(pal.dim)).wrap());
         });
+    }
+
+    /// Settings → Stealth: the switches Mero Chat for Android has, in the same order and with
+    /// the same defaults.
+    fn stealth_page(&mut self, ui: &mut Ui) -> bool {
+        let pal = self.pal;
+        let mut changed = false;
+        section_title(ui, pal, "What others see");
+        changed |= switch_row(
+            ui,
+            pal,
+            "Ghost mode",
+            "Never show as online and freeze your last seen: contacts see you offline the whole time",
+            &mut self.settings.stealth.ghost,
+        );
+        changed |= switch_row(
+            ui,
+            pal,
+            "Hide read receipts",
+            "Contacts see delivered but not read. You still see theirs",
+            &mut self.settings.stealth.hide_read,
+        );
+        changed |= switch_row(
+            ui,
+            pal,
+            "Blue ticks after reply",
+            "With receipts hidden, send them once you actually reply",
+            &mut self.settings.stealth.blue_after_reply,
+        );
+        changed |= switch_row(
+            ui,
+            pal,
+            "Hide played receipts",
+            "Don't tell anyone you listened to a voice message",
+            &mut self.settings.stealth.hide_played,
+        );
+        changed |= switch_row(
+            ui,
+            pal,
+            "Hide typing and recording",
+            "Nobody sees you typing or recording a voice message",
+            &mut self.settings.stealth.hide_typing,
+        );
+        changed |= switch_row(
+            ui,
+            pal,
+            "Hide the Forwarded label",
+            "Messages you forward don't say they were forwarded",
+            &mut self.settings.stealth.hide_forwarded,
+        );
+        section_title(ui, pal, "What this computer keeps");
+        changed |= switch_row(
+            ui,
+            pal,
+            "Keep deleted messages",
+            "A message someone deletes for everyone stays here, marked deleted",
+            &mut self.settings.stealth.anti_delete,
+        );
+        ui.add_space(12.0);
+        let w = ui.available_width() - 56.0;
+        indented(ui, 28.0, w, |ui| {
+            ui.add(egui::Label::new(egui::RichText::new("These are this computer's behaviour, not settings on your account: nothing is written to WhatsApp, so your phone and your other linked devices are unaffected.").font(font(13.0)).color(pal.dim)).wrap());
+        });
+        changed
     }
 
     fn help_page(&mut self, ui: &mut Ui) {

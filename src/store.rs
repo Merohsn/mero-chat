@@ -150,6 +150,9 @@ pub struct Msg {
     pub edited: bool,
     #[serde(default)]
     pub revoked: bool,
+    /// Someone deleted it for everyone, but anti-delete kept it here (shown as "deleted").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
     #[serde(default)]
     pub forwarded: bool,
     /// How many times it was forwarded on its way here (from 5 it's "Forwarded many times").

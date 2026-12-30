@@ -719,6 +719,62 @@ enum Pick {
     Block,
 }
 
+/// The stealth switches, ported from Mero Chat for Android. `ghost`, the receipt and typing
+/// switches are what other people are allowed to see; `anti_delete` is what this computer
+/// keeps for itself. Same names and same defaults as the Android app.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct Stealth {
+    /// Never report available: contacts see him offline and his last seen stops moving.
+    #[serde(default)]
+    ghost: bool,
+    /// Hide read receipts (contacts see delivered, not read).
+    #[serde(default)]
+    hide_read: bool,
+    /// With receipts hidden, send them once he actually replies.
+    #[serde(default)]
+    blue_after_reply: bool,
+    /// Hide the played receipt on voice messages.
+    #[serde(default)]
+    hide_played: bool,
+    /// Hide typing and recording.
+    #[serde(default)]
+    hide_typing: bool,
+    /// Forwarded messages don't carry the Forwarded label.
+    #[serde(default)]
+    hide_forwarded: bool,
+    /// A message someone deletes for everyone stays here, marked. On by default, as on Android.
+    #[serde(default = "yes")]
+    anti_delete: bool,
+}
+
+impl Default for Stealth {
+    fn default() -> Self {
+        Self {
+            ghost: false,
+            hide_read: false,
+            blue_after_reply: false,
+            hide_played: false,
+            hide_typing: false,
+            hide_forwarded: false,
+            anti_delete: true,
+        }
+    }
+}
+
+impl Stealth {
+    fn bits(&self) -> u8 {
+        use crate::net::stealth as s;
+        let mut bits = 0;
+        if self.ghost { bits |= s::GHOST; }
+        if self.hide_read { bits |= s::HIDE_READ; }
+        if self.hide_played { bits |= s::HIDE_PLAYED; }
+        if self.hide_typing { bits |= s::HIDE_TYPING; }
+        if self.hide_forwarded { bits |= s::HIDE_FORWARDED; }
+        if self.hide_read && self.blue_after_reply { bits |= s::BLUE_AFTER; }
+        bits
+    }
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Settings {
     /// "system", "light" or "dark"
@@ -764,6 +820,9 @@ struct Settings {
     /// Enter sends (Shift+Enter: new line); off: Enter is a new line, Ctrl+Enter sends.
     #[serde(default = "yes")]
     enter_sends: bool,
+    /// Ghost mode, receipts, typing, forwarded label, deleted messages.
+    #[serde(default)]
+    stealth: Stealth,
 }
 
 /// Scrolling with the middle mouse button, as in a browser: click the wheel and move the
@@ -882,6 +941,7 @@ impl Settings {
         }
     }
     fn apply(&self, ctx: &egui::Context) {
+        crate::net::stealth::set(self.stealth.bits());
         crate::audio::set_media_volume(self.media_volume);
         ctx.set_theme(match self.theme.as_str() {
             "light" => egui::ThemePreference::Light,
@@ -2236,16 +2296,23 @@ impl App {
                     self.wait_for(chat, target.clone(), Item::Revoke { target });
                     return;
                 }
+                // Anti-delete: the sender deleted it for everyone, but this computer keeps it,
+                // marked, as Mero Chat for Android does.
+                let keep = self.settings.stealth.anti_delete;
                 if let Some(c) = self.store.chats.get_mut(&chat) {
                     if let Some(i) = c.find(&target) {
                         let m = &mut c.messages[i];
-                        m.revoked = true;
-                        m.text.clear();
-                        m.media = None;
-                        m.cards.clear();
-                        m.raw.clear();
-                        m.quote = None;
-                        m.reactions.clear();
+                        if keep && !m.from_me {
+                            m.kept = true;
+                        } else {
+                            m.revoked = true;
+                            m.text.clear();
+                            m.media = None;
+                            m.cards.clear();
+                            m.raw.clear();
+                            m.quote = None;
+                            m.reactions.clear();
+                        }
                     }
                 }
             }
@@ -7607,6 +7674,9 @@ impl App {
         }
         if m.edited && !revoked {
             meta.push_str("Edited  ");
+        }
+        if m.kept && !revoked {
+            meta.push_str("deleted  ");
         }
         meta.push_str(&fmt_time(m.ts));
         let meta_g = p.layout_no_wrap(meta, font(11.0), meta_col);
