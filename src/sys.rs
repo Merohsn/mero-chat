@@ -677,7 +677,8 @@ fn tray_icon_data(hwnd: windows_sys::Win32::Foundation::HWND) -> windows_sys::Wi
     use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NOTIFYICONDATAW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, GetSystemMetrics, LR_DEFAULTCOLOR, SM_CXSMICON};
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-    let (rgba, w, h) = crate::icon::rgba(size as usize);
+    // the one monochrome mark in the app: a white silhouette, as in his other apps
+    let (rgba, w, h) = crate::icon::glyph(size as usize);
     let png = crate::icon::png(&rgba, w, h);
     let icon = unsafe { CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, size, size, LR_DEFAULTCOLOR) };
     let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };

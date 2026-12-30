@@ -1,130 +1,58 @@
-//! The app icon, drawn in code (no image files or decoders needed).
+//! The app icon: his own artwork, embedded at every size and never redrawn.
+//!
+//! `assets/icon/<n>.png` are single downsamples of his 2048 px original, made with the white page
+//! flood filled away from the corners so the rounded square fills the icon. `glyph-<n>.png` is the
+//! white silhouette of the bubble and the M: the one place a monochrome mark belongs, the small
+//! notification-area icon, as with his other apps.
 
-type V = (f32, f32);
+const ART: &[(u32, &[u8])] = &[
+    (16, include_bytes!("../assets/icon/16.png")),
+    (20, include_bytes!("../assets/icon/20.png")),
+    (24, include_bytes!("../assets/icon/24.png")),
+    (32, include_bytes!("../assets/icon/32.png")),
+    (40, include_bytes!("../assets/icon/40.png")),
+    (48, include_bytes!("../assets/icon/48.png")),
+    (64, include_bytes!("../assets/icon/64.png")),
+    (128, include_bytes!("../assets/icon/128.png")),
+    (256, include_bytes!("../assets/icon/256.png")),
+];
 
-fn len(x: f32, y: f32) -> f32 {
-    (x * x + y * y).sqrt()
-}
+const GLYPH: &[(u32, &[u8])] = &[
+    (16, include_bytes!("../assets/icon/glyph-16.png")),
+    (32, include_bytes!("../assets/icon/glyph-32.png")),
+    (64, include_bytes!("../assets/icon/glyph-64.png")),
+];
 
-/// Signed distance to a rounded rectangle centred at `c` with half-size `h` and corner `r`.
-fn rounded_rect(p: V, c: V, h: V, r: f32) -> f32 {
-    let (qx, qy) = ((p.0 - c.0).abs() - h.0 + r, (p.1 - c.1).abs() - h.1 + r);
-    len(qx.max(0.0), qy.max(0.0)) + qx.max(qy).min(0.0) - r
-}
-
-/// Approximate signed distance to an ellipse.
-#[allow(dead_code)]
-fn ellipse(p: V, c: V, r: V) -> f32 {
-    (len((p.0 - c.0) / r.0, (p.1 - c.1) / r.1) - 1.0) * r.0.min(r.1)
-}
-
-/// Signed distance to a triangle.
-#[allow(dead_code)]
-fn triangle(p: V, a: V, b: V, c: V) -> f32 {
-    let edge = |a: V, b: V| {
-        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-        let (wx, wy) = (p.0 - a.0, p.1 - a.1);
-        let t = ((wx * ex + wy * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
-        let d = len(wx - ex * t, wy - ey * t);
-        (d, ex * wy - ey * wx)
+/// The exact size if one is shipped, otherwise the largest, scaled once to `size`.
+fn pick(table: &[(u32, &[u8])], size: usize) -> (Vec<u8>, u32, u32) {
+    let size = size.max(1);
+    let (_, bytes) = match table.iter().find(|(n, _)| *n as usize == size) {
+        Some(entry) => *entry,
+        None => *table.iter().max_by_key(|(n, _)| *n).expect("an icon table is never empty"),
     };
-    let (e0, e1, e2) = (edge(a, b), edge(b, c), edge(c, a));
-    let d = e0.0.min(e1.0).min(e2.0);
-    let inside = (e0.1 >= 0.0 && e1.1 >= 0.0 && e2.1 >= 0.0) || (e0.1 <= 0.0 && e1.1 <= 0.0 && e2.1 <= 0.0);
-    if inside { -d } else { d }
+    let img = image::load_from_memory(bytes).expect("an embedded icon is a PNG").to_rgba8();
+    let img = if img.width() as usize == size {
+        img
+    } else {
+        image::imageops::resize(&img, size as u32, size as u32, image::imageops::FilterType::Lanczos3)
+    };
+    let (w, h) = (img.width(), img.height());
+    (img.into_raw(), w, h)
 }
 
-/// Signed distance to a thick line from `a` to `b` with radius `r`.
-fn segment(p: V, a: V, b: V, r: f32) -> f32 {
-    let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-    let (wx, wy) = (p.0 - a.0, p.1 - a.1);
-    let t = ((wx * ex + wy * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0);
-    len(wx - ex * t, wy - ey * t) - r
-}
-
-/// Union that rounds the seam between two shapes over `k` units.
-#[allow(dead_code)]
-fn smooth_union(a: f32, b: f32, k: f32) -> f32 {
-    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
-    b + (a - b) * h - k * h * (1.0 - h)
-}
-
-fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
-}
-
-/// Blends `col` over `dst` with coverage `a`.
-fn over(dst: &mut [f32; 4], col: [f32; 3], a: f32) {
-    let out = a + dst[3] * (1.0 - a);
-    if out > 0.0 {
-        for i in 0..3 {
-            dst[i] = (col[i] * a + dst[i] * dst[3] * (1.0 - a)) / out;
-        }
-    }
-    dst[3] = out;
-}
-
-/// RGBA pixels of the `size`×`size` app icon: a rounded green tile with a soft gradient and
-/// a white message card holding a green M. Shapes are signed-distance fields, so every
-/// size gets anti-aliased edges without supersampling.
+/// RGBA pixels of the app icon at `size`: his artwork, full colour.
 pub fn rgba(size: usize) -> (Vec<u8>, u32, u32) {
-    draw(size, true)
+    pick(ART, size)
 }
 
-/// Where the welcome screen's three dots sit in the 64×64 design: x centres, y centre, radius and colour. The
-/// welcome screen draws the icon without them ([`draw`] with `dots: false`) and animates them.
-pub const DOTS: ([f32; 3], f32, f32, [u8; 3]) = ([22.5, 32.0, 41.5], 30.5, 3.4, [0x12, 0xa1, 0x5c]);
+/// The white silhouette of the mark, for the notification area.
+pub fn glyph(size: usize) -> (Vec<u8>, u32, u32) {
+    pick(GLYPH, size)
+}
 
-pub fn draw(size: usize, dots: bool) -> (Vec<u8>, u32, u32) {
-    let k = 64.0 / size as f32; // design units per pixel (the design is 64×64)
-    let cover = |d: f32| (0.5 - d / k).clamp(0.0, 1.0);
-    let small = size <= 24;
-    let top = [0x5c as f32, 0xe6 as f32, 0x8f as f32];
-    let bottom = [0x0b as f32, 0x93 as f32, 0x55 as f32];
-    let dot_col = DOTS.3.map(|c| c as f32);
-    // tiny icons get bigger dots so they don't vanish
-    let dot_r = if small { 3.6f32.max(1.0 * k) } else { DOTS.2 };
-    let mut px = vec![0u8; size * size * 4];
-    for y in 0..size {
-        for x in 0..size {
-            let p = ((x as f32 + 0.5) * k, (y as f32 + 0.5) * k);
-            let mut c = [0.0f32; 4];
-            // tile, with a diagonal gradient and a faint light at the top
-            let tile = rounded_rect(p, (32.0, 32.0), (30.0, 30.0), 14.0);
-            let t = ((p.0 * 0.35 + p.1) / 86.0).clamp(0.0, 1.0);
-            let mut col = mix(top, bottom, t);
-            if !small {
-                let glow = (1.0 - len(p.0 - 22.0, p.1 - 6.0) / 40.0).max(0.0);
-                col = mix(col, [255.0; 3], glow * glow * 0.22);
-            }
-            over(&mut c, col, cover(tile));
-            // the mark: a white message card with Mero's M in it. No bubble tail and no
-            // handset, so it does not read as WhatsApp's own icon.
-            let card = rounded_rect(p, (32.0, 31.5), (19.5, 15.5), 6.5);
-            if !small {
-                // soft shadow under the card
-                let s = rounded_rect((p.0, p.1 - 2.2), (32.0, 31.5), (19.5, 15.5), 6.5);
-                let a = (1.0 - (s + 1.0) / 4.0).clamp(0.0, 1.0);
-                over(&mut c, [0.0, 60.0, 30.0], a * a * 0.28 * cover(tile));
-            }
-            over(&mut c, [255.0; 3], cover(card));
-            if dots {
-                // Mero's mark: an "M" in the green of the tile, inside the white card.
-                let m_r = if small { dot_r } else { 2.9 };
-                let mut m = segment(p, (24.0, 40.5), (24.0, 22.5), m_r);
-                m = m.min(segment(p, (40.0, 40.5), (40.0, 22.5), m_r));
-                m = m.min(segment(p, (24.0, 22.5), (32.0, 33.0), m_r));
-                m = m.min(segment(p, (40.0, 22.5), (32.0, 33.0), m_r));
-                over(&mut c, dot_col, cover(m));
-            }
-            let i = (y * size + x) * 4;
-            for j in 0..3 {
-                px[i + j] = c[j].round().clamp(0.0, 255.0) as u8;
-            }
-            px[i + 3] = (c[3] * 255.0).round() as u8;
-        }
-    }
-    (px, size as u32, size as u32)
+/// The icon at `size`; `dots` is ignored, the artwork is not animated.
+pub fn draw(size: usize, _dots: bool) -> (Vec<u8>, u32, u32) {
+    rgba(size)
 }
 
 // ------------------------------------------------------------------ tiny PNG encoder
@@ -184,13 +112,21 @@ pub fn png(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn edges_are_smooth_and_corners_clear() {
+    fn the_artwork_has_its_page_removed() {
         let (px, w, _) = super::rgba(64);
         let alpha = |x: usize, y: usize| px[(y * w as usize + x) * 4 + 3];
-        assert_eq!(alpha(0, 0), 0);
-        assert_eq!(alpha(32, 32), 255);
-        // the rounded corners have partly covered (anti-aliased) pixels
+        assert_eq!(alpha(0, 0), 0, "the corner must be transparent, not white");
+        assert_eq!(alpha(32, 32), 255, "the middle of the tile is opaque");
+        // the rounded corners are partly covered, so the edge is anti-aliased
         assert!(px.chunks(4).filter(|p| (1..255).contains(&p[3])).count() > 20);
+    }
+
+    #[test]
+    fn the_glyph_is_a_white_silhouette() {
+        let (px, _, _) = super::glyph(32);
+        let opaque: Vec<&[u8]> = px.chunks(4).filter(|p| p[3] > 200).collect();
+        assert!(!opaque.is_empty(), "the silhouette has ink");
+        assert!(opaque.iter().all(|p| p[0] == 255 && p[1] == 255 && p[2] == 255), "and it is white");
     }
 
     #[test]

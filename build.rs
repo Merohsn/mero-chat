@@ -1,10 +1,6 @@
 //! Embeds the app icon in mero-chat.exe (shown by Explorer, the taskbar and shortcuts).
-//! The icon is drawn by `src/icon.rs`, packed into a Windows `.res` file here and passed to the
-//! linker, so no image files, `rc.exe` or extra crates are needed.
-
-#[allow(dead_code)]
-#[path = "src/icon.rs"]
-mod icon;
+//! The PNGs in `assets/icon/` are packed into a Windows `.res` file here and passed to the
+//! linker, so no `rc.exe` or extra crates are needed, and the icon is his artwork byte for byte.
 
 fn entry(out: &mut Vec<u8>, kind: u16, id: u16, flags: u16, data: &[u8]) {
     let w32 = |o: &mut Vec<u8>, v: u32| o.extend_from_slice(&v.to_le_bytes());
@@ -27,7 +23,6 @@ fn entry(out: &mut Vec<u8>, kind: u16, id: u16, flags: u16, data: &[u8]) {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/icon.rs");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
@@ -40,7 +35,11 @@ fn main() {
     let sizes = [16usize, 20, 24, 32, 40, 48, 64, 128, 256];
     group.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
     for (i, &size) in sizes.iter().enumerate() {
-        let png = icon::png(&icon::rgba(size).0, size as u32, size as u32);
+        // the shipped PNG for this size, as Windows wants it in the resource: one per size,
+        // straight from his artwork
+        let path = format!("assets/icon/{size}.png");
+        println!("cargo:rerun-if-changed={path}");
+        let png = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let id = i as u16 + 1;
         entry(&mut res, RT_ICON, id, 0x1010, &png);
         let dim = if size >= 256 { 0 } else { size as u8 };

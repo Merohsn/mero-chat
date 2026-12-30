@@ -6880,7 +6880,7 @@ impl App {
         let s = if moving { shown_for(&ctx, Id::new("landing")) / anim_secs(1.0) } else { 99.0 };
         let fade = |delay: f32, len: f32| ease((s - delay) / len);
 
-        // the icon, drawn without its dots (they're animated below), cached as a texture
+        // his artwork, cached as a texture
         let size = 112.0;
         let px = (size * ctx.pixels_per_point() * 1.1).ceil() as usize;
         // (loading the texture takes the context's lock, so not inside `data_mut`)
@@ -6932,22 +6932,6 @@ impl App {
             p.rect_filled(sh, corner + e, Color32::from_black_alpha((if pal.dark { 16.0 } else { 7.0 } * alpha) as u8));
         }
         p.image(tex.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(alpha));
-        // the dots: still, or bouncing one after another like a typing indicator
-        let (xs, y, dot_r, col) = crate::icon::DOTS;
-        let col = Color32::from_rgb(col[0], col[1], col[2]).gamma_multiply(alpha);
-        for (i, x) in xs.into_iter().enumerate() {
-            let mut dy = 0.0;
-            if burst {
-                let ph = cycle - 0.3 - i as f32 * 0.14;
-                if ph > 0.0 && ph < 1.8 {
-                    let k = (ph % 0.6) / 0.42;
-                    if k < 1.0 {
-                        dy = (k * std::f32::consts::PI).sin() * 4.0;
-                    }
-                }
-            }
-            p.circle_filled(icon.min + vec2(x, y - dy) * unit, dot_r * unit, col);
-        }
 
         // text, each line fading in and rising a moment after the last
         let line = |text: &str, at: f32, delay: f32, size: f32, col: Color32| {
