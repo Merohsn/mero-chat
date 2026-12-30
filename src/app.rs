@@ -11309,13 +11309,14 @@ impl crate::backend::App for App {
                         self.side = Side::NewChat;
                         self.new_call = true;
                     }
-                    ("privacy" | "notifications" | "chatsettings" | "help" | "blocked", _) => {
+                    ("privacy" | "notifications" | "chatsettings" | "help" | "blocked" | "stealth", _) => {
                         self.go_tab(Tab::Settings);
                         let page = match what.as_str() {
                             "privacy" => Page::Privacy,
                             "notifications" => Page::Notifications,
                             "chatsettings" => Page::Chats,
                             "blocked" => Page::Blocked,
+                            "stealth" => Page::Stealth,
                             _ => Page::Help,
                         };
                         if matches!(page, Page::Privacy | Page::Blocked) {
