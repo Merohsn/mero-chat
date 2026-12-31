@@ -9898,7 +9898,7 @@ impl App {
     }
 
     /// What forwarding these messages sends: (encoded message or empty, text, forwarding count) each.
-    fn forward_payload(&self, msgs: &[(String, String)]) -> Vec<(Vec<u8>, String, u32)> {
+    fn forward_payload(&self, msgs: &[(String, String)]) -> Vec<(Vec<u8>, String, u32, Option<PathBuf>)> {
         msgs.iter()
             .filter_map(|(c, id)| {
                 let ch = self.store.chats.get(c)?;
@@ -9910,7 +9910,9 @@ impl App {
                 if proto.is_empty() && m.text.is_empty() && !(self.demo && m.media.is_some()) {
                     return None;
                 }
-                Some((proto, m.text.clone(), m.forward_score()))
+                // the file itself, when it is already on this PC: a forward uploads it again
+                let local = m.media.as_ref().and_then(|md| md.local.clone()).filter(|p| p.exists());
+                Some((proto, m.text.clone(), m.forward_score(), local))
             })
             .collect()
     }

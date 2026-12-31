@@ -5,7 +5,7 @@
   <Product Id="*"
            Name="Mero Chat"
            Language="1033"
-           Version="0.1.10"
+           Version="0.1.11"
            Manufacturer="Amr Hassan"
            UpgradeCode="C1A5B7E2-4D3F-4A8B-9E62-7F1D3C8A5B44">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />

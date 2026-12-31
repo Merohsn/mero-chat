@@ -1138,13 +1138,13 @@ impl Conn {
     /// `Msg::forward_score`), `targets` are chats with their disappearing-message timer, and
     /// `note` (if any) follows as a message of our own. Shows each copy in the target chat
     /// right away.
-    pub fn forward(&self, targets: Vec<(String, u32)>, msgs: Vec<(Vec<u8>, String, u32)>, note: String) {
+    pub fn forward(&self, targets: Vec<(String, u32)>, msgs: Vec<(Vec<u8>, String, u32, Option<PathBuf>)>, note: String) {
         let Some(client) = self.client() else { return };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         self.rt.spawn(async move {
             for (chat, ephemeral) in targets {
-                for (proto, text, score) in &msgs {
+                for (proto, text, score, local) in &msgs {
                     let mut m = if proto.is_empty() {
                         wa::Message::text(text.clone())
                     } else {
@@ -1153,6 +1153,34 @@ impl Conn {
                             Err(_) => continue,
                         }
                     };
+                    // A forwarded photo, video or document goes up again from this account's own
+                    // copy. The media descriptor inside a message that arrived from someone else
+                    // is their upload - their path, their keys - and the server refuses it with
+                    // 400 bad-request. Uploading the file here is what the phone does.
+                    let mut facts = String::new();
+                    if let Some(kind) = media_kind(&m) {
+                        let Some(path) = local.as_ref().filter(|p| p.exists()) else {
+                            let id = client.generate_message_id().to_string();
+                            let why = format!("Couldn't forward the {kind}: the file isn't saved on this PC yet. Open it once, then forward it again.");
+                            log::warn!("forward: {why}");
+                            let _ = tx.send(Net::Sent { chat: chat.clone(), id, error: Some(why) });
+                            wake();
+                            continue;
+                        };
+                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        facts = format!("{name} ({}, {:.1} MB)", mime_for(&name), std::fs::metadata(path).map(|x| x.len()).unwrap_or(0) as f64 / 1_000_000.0);
+                        match media_message(&client, path, text, &tx).await {
+                            Ok(fresh) => m = fresh,
+                            Err(e) => {
+                                let id = client.generate_message_id().to_string();
+                                let why = format!("uploading {facts}: {e}");
+                                log::warn!("forward not sent: {why}");
+                                let _ = tx.send(Net::Sent { chat: chat.clone(), id, error: Some(why) });
+                                wake();
+                                continue;
+                            }
+                        }
+                    }
                     if !stealth::on(stealth::HIDE_FORWARDED) {
                         mark_forwarded(&mut m, *score);
                     }
@@ -1163,6 +1191,13 @@ impl Conn {
                     }
                     wake();
                     let error = send_with_id(&client, &chat, id.clone(), m, ephemeral).await.err();
+                    let error = match (error, facts.is_empty()) {
+                        (Some(e), false) => {
+                            log::warn!("forward not sent: sending {facts}: {e}");
+                            Some(format!("sending {facts}: {e}"))
+                        }
+                        (e, _) => e,
+                    };
                     let _ = tx.send(Net::Sent { chat: chat.clone(), id, error });
                     wake();
                 }
@@ -1737,6 +1772,19 @@ async fn load_info(client: &Client, chat: &str) -> Vec<Net> {
 
 /// Readies a copy to forward: drops the quote it replied to, and marks it "forwarded" with
 /// the forwarding count `score` (0: your own message, which isn't marked).
+/// Which kind of media a message carries, if it carries any (what a forward has to re-upload).
+fn media_kind(m: &wa::Message) -> Option<&'static str> {
+    if m.image_message.is_some() {
+        Some("photo")
+    } else if m.video_message.is_some() {
+        Some("video")
+    } else if m.document_message.is_some() || m.document_with_caption_message.is_some() {
+        Some("document")
+    } else {
+        None
+    }
+}
+
 fn mark_forwarded(m: &mut wa::Message, score: u32) {
     macro_rules! fwd {
         ($($f:ident),*) => {
