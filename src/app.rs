@@ -5526,7 +5526,8 @@ impl App {
     }
 
     /// Turns the camera on for `call`: the ends for the call, or None (no video) when the
-    /// picture can't be shown. Without a camera they get no picture from you, but you see theirs.    fn open_video(&mut self, call: &mut Call) -> Option<crate::net::VideoEnds> {
+    /// picture can't be shown. Without a camera they get no picture from you, but you see theirs.
+    fn open_video(&mut self, call: &mut Call) -> Option<crate::net::VideoEnds> {
         let wake = self.wake.clone();
         if call.demo {
             // the test camera through the real encoder and decoder stands in for them
