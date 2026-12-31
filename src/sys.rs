@@ -674,11 +674,15 @@ fn tray_wake() {
 }
 
 fn tray_icon_data(hwnd: windows_sys::Win32::Foundation::HWND) -> windows_sys::Win32::UI::Shell::NOTIFYICONDATAW {
+    use std::sync::atomic::Ordering;
     use windows_sys::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NOTIFYICONDATAW};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, GetSystemMetrics, LR_DEFAULTCOLOR, SM_CXSMICON};
-    let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-    // the one monochrome mark in the app: a white silhouette, as in his other apps
-    let (rgba, w, h) = crate::icon::glyph(size as usize);
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, LR_DEFAULTCOLOR};
+    // The size the notification area draws at this display's scaling: 16 px at 100%, 20 at
+    // 125%, 24 at 150%, 32 at 200%. Drawn at that size from his artwork, not one big picture
+    // shrunk down, so the mark stays crisp and reads on a light taskbar as well as a dark one.
+    let scale = TRAY_SCALE.load(Ordering::Relaxed).max(100) as f32 / 100.0;
+    let size = ((16.0 * scale).round() as i32).clamp(16, 32);
+    let (rgba, w, h) = crate::icon::rgba(size as usize);
     let png = crate::icon::png(&rgba, w, h);
     let icon = unsafe { CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x0003_0000, size, size, LR_DEFAULTCOLOR) };
     let mut d: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
@@ -690,6 +694,30 @@ fn tray_icon_data(hwnd: windows_sys::Win32::Foundation::HWND) -> windows_sys::Wi
     d.hIcon = icon;
     fill_tip(&mut d);
     d
+}
+
+/// The display's scaling as a percentage (100, 125, 150, 200). The notification-area icon is
+/// drawn at the size the notification area actually uses for it.
+static TRAY_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+const WM_TRAY_SCALE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+
+/// Tells the notification area the display's scaling, redrawing the icon when it changes.
+pub fn tray_scale(percent: u32) {
+    use std::sync::atomic::Ordering;
+    use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
+    if headless() {
+        return;
+    }
+    let percent = percent.clamp(100, 300);
+    if TRAY_SCALE.swap(percent, Ordering::SeqCst) == percent {
+        return;
+    }
+    let hwnd = TRAY_HWND.load(Ordering::SeqCst);
+    if hwnd > 1 {
+        unsafe {
+            PostMessageW(hwnd as _, WM_TRAY_SCALE, 0, 0);
+        }
+    }
 }
 
 static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -752,6 +780,15 @@ unsafe extern "system" fn tray_proc(hwnd: windows_sys::Win32::Foundation::HWND, 
             }
             WM_QUIET | WM_TIMER => {
                 tray_tip(hwnd);
+                0
+            }
+            WM_TRAY_SCALE => {
+                // the display's scaling changed: the same mark, redrawn at the new size
+                let d = tray_icon_data(hwnd);
+                Shell_NotifyIconW(windows_sys::Win32::UI::Shell::NIM_MODIFY, &d);
+                if !d.hIcon.is_null() {
+                    DestroyIcon(d.hIcon);
+                }
                 0
             }
             WM_CLOSE => {

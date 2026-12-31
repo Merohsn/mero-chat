@@ -410,6 +410,8 @@ pub struct App {
     sticker_index: Option<(Instant, HashMap<String, Vec<(i64, String, usize)>>)>,
     pal: Pal,
     groups_fetched: bool,
+    /// The display scaling last given to the notification-area icon (100 = 100%).
+    tray_scale: u32,
     /// The phone's app state (pins, mutes, archives) has been replayed once this run.
     state_synced: bool,
     pending_sends: HashSet<String>,
@@ -1323,6 +1325,7 @@ impl App {
             sticker_index: None,
             pal: theme::pal(true),
             groups_fetched: false,
+            tray_scale: 0,
             state_synced: false,
             pending_sends: HashSet::new(),
             early_receipts: HashMap::new(),
@@ -11402,6 +11405,12 @@ fn is_emoji_only(s: &str) -> bool {
 
 impl crate::backend::App for App {
     fn logic(&mut self, ctx: &egui::Context) {
+        // the notification-area icon is drawn at the display's own scaling
+        let scale = (ctx.pixels_per_point() * 100.0).round() as u32;
+        if scale != self.tray_scale {
+            self.tray_scale = scale;
+            crate::sys::tray_scale(scale);
+        }
         let pick = self.sound_pick.lock().unwrap().take();
         if let Some((chat, p)) = pick {
             self.set_sound(chat, &p);

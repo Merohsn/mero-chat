@@ -17,6 +17,7 @@ const ART: &[(u32, &[u8])] = &[
     (256, include_bytes!("../assets/icon/256.png")),
 ];
 
+#[allow(dead_code)] // kept for the monochrome mark, should it be wanted again
 const GLYPH: &[(u32, &[u8])] = &[
     (16, include_bytes!("../assets/icon/glyph-16.png")),
     (32, include_bytes!("../assets/icon/glyph-32.png")),
@@ -45,7 +46,9 @@ pub fn rgba(size: usize) -> (Vec<u8>, u32, u32) {
     pick(ART, size)
 }
 
-/// The white silhouette of the mark, for the notification area.
+/// The white silhouette of the mark (no longer the notification-area icon: the tray shows
+/// his mark in full colour, at the size the notification area draws it).
+#[allow(dead_code)]
 pub fn glyph(size: usize) -> (Vec<u8>, u32, u32) {
     pick(GLYPH, size)
 }

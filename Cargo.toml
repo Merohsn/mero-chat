@@ -1,6 +1,6 @@
 [package]
 name = "mero-chat"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 description = "Mero Chat: a lightweight native WhatsApp client for Windows. No Electron, no browser engine. Unofficial, not affiliated with WhatsApp or Meta."
 license = "MIT"
