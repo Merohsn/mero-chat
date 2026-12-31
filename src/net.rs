@@ -326,6 +326,17 @@ fn upload_status(e: &str) -> Option<u16> {
 
 /// An error made fit for a notice: the first line, without any server page attached, at
 /// most 200 characters.
+/// Whether the server refused the message itself, rather than the network dropping it: a 4xx
+/// that isn't "try again later". Sending it again only produces the same refusal.
+pub fn permanent_refusal(e: &str) -> bool {
+    let Some(i) = e.find("code=") else { return false };
+    let digits: String = e[i + 5..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    match digits.parse::<u16>() {
+        Ok(400..=499) => !matches!(digits.as_str(), "408" | "429"),
+        _ => false,
+    }
+}
+
 pub fn short_error(e: &str) -> String {
     let e = e.split(" body=").next().unwrap_or(e);
     let e = e.split(['<', '\n']).next().unwrap_or(e).trim();

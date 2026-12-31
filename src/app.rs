@@ -1612,6 +1612,11 @@ impl App {
                 if self.retries.get(&m.id).copied().unwrap_or(0) >= 3 {
                     continue;
                 }
+                // a refusal the server will keep making is not a transport problem: it sits in
+                // the chat marked failed until he taps Try again
+                if m.status == Status::Error && m.error.as_deref().is_some_and(crate::net::permanent_refusal) {
+                    continue;
+                }
                 let can = m.kind == Kind::Text
                     || m.kind == Kind::Sticker
                     || (m.kind != Kind::Voice && m.media.as_ref().is_some_and(|d| d.local.as_ref().is_some_and(|p| p.exists())));
@@ -1893,11 +1898,17 @@ impl App {
             Net::Sent { chat, id, error } => {
                 self.pending_sends.remove(&id);
                 let chat = self.store.canon(&chat);
+                // a message that has already failed keeps its one notice: an automatic retry
+                // must not toast the same refusal again
+                let mut first_failure = false;
+                let mut permanent = false;
                 if let Some(c) = self.store.chats.get_mut(&chat) {
                     if let Some(i) = c.find(&id) {
                         let m = &mut c.messages[i];
                         // kept on the message itself, so the reason is still there after the
                         // notice has gone
+                        first_failure = error.is_some() && m.status != Status::Error;
+                        permanent = error.as_deref().is_some_and(crate::net::permanent_refusal);
                         m.error = error.clone();
                         if error.is_some() {
                             m.status = Status::Error;
@@ -1909,7 +1920,14 @@ impl App {
                 match error {
                     Some(e) => {
                         log::warn!("not sent: {e}");
-                        self.notice(format!("Message not sent: {}", crate::net::short_error(&e)));
+                        if first_failure {
+                            self.notice(format!("Message not sent: {}", crate::net::short_error(&e)));
+                        }
+                        if permanent {
+                            // nothing about it will change by trying again: it waits for him
+                            log::warn!("not sent: a permanent refusal, so it will not be retried on its own");
+                            self.retries.insert(id.clone(), 3);
+                        }
                     }
                     None => {
                         self.retries.remove(&id);
