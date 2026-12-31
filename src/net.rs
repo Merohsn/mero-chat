@@ -251,11 +251,33 @@ pub struct Conn {
 /// Uploads media, waiting and trying again (2, 5 and 10 s later) when WhatsApp's media
 /// servers are busy or down for a moment (5xx, 429, network errors), as the phone does.
 async fn upload(client: &Client, data: Vec<u8>, kind: MediaType) -> Result<whatsapp_rust::upload::UploadResponse, String> {
+    let plain = data.len() as u64;
     let waits = [2, 5, 10];
     let mut attempt = 0;
     loop {
         match client.upload(data.clone(), kind, UploadOptions::new()).await {
-            Ok(up) => return Ok(up),
+            Ok(up) => {
+                // A big file goes up in resumable pieces; if that came back without a path or
+                // with the wrong length, the message built from it would be rejected by the
+                // server, so treat it as a failed attempt and say so plainly.
+                if up.direct_path.is_empty() || up.url.is_empty() || up.file_length != plain {
+                    log::warn!(
+                        "upload came back incomplete: path {} url {} length {} of {} (attempt {})",
+                        !up.direct_path.is_empty(),
+                        !up.url.is_empty(),
+                        up.file_length,
+                        plain,
+                        attempt + 1
+                    );
+                    if attempt < waits.len() {
+                        tokio::time::sleep(std::time::Duration::from_secs(waits[attempt])).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(format!("the upload didn't finish ({} of {} bytes were acknowledged)", up.file_length, plain));
+                }
+                return Ok(up);
+            }
             Err(e) => {
                 let e = e.to_string();
                 let status = upload_status(&e);
@@ -433,8 +455,13 @@ impl Conn {
         let wake = self.wake.clone();
         let contacts = self.status_contacts.lock().unwrap().clone();
         self.rt.spawn(async move {
+            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let mime = mime_for(&name);
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            // what failed, and on which side of it: uploading the file, or sending the message
+            let facts = format!("{name} ({mime}, {:.1} MB)", size as f64 / 1_000_000.0);
             let r: Result<(), String> = async {
-                let msg = media_message(&client, &path, &caption, &tx).await?;
+                let msg = media_message(&client, &path, &caption, &tx).await.map_err(|e| format!("uploading {facts}: {e}"))?;
                 // let the UI show the real media message (thumbnail, file name) right away
                 if let Some(Item::New(mut local)) = convert(&msg, id.clone(), true, String::new(), String::new(), now()) {
                     local.status = Status::Pending;
@@ -448,7 +475,7 @@ impl Conn {
                 if chat == STATUS {
                     post_status(&client, &id, msg, contacts).await
                 } else {
-                    send_with_id(&client, &chat, id.clone(), msg, ephemeral).await
+                    send_with_id(&client, &chat, id.clone(), msg, ephemeral).await.map_err(|e| format!("sending {facts}: {e}"))
                 }
             }
             .await;
@@ -1258,7 +1285,8 @@ impl Conn {
         self.rt.spawn(async move {
             let r: Result<(), String> = async {
                 let _ = std::fs::write(crate::audio::cache_path(&id), &voice.ogg);
-                let up = upload(&client, voice.ogg, MediaType::Audio).await?;
+                let size = voice.ogg.len();
+                let up = upload(&client, voice.ogg, MediaType::Audio).await.map_err(|e| format!("uploading a {:.1} MB voice note: {e}", size as f64 / 1_000_000.0))?;
                 let mut a = wa::message::AudioMessage::default();
                 a.url = Some(up.url);
                 a.direct_path = Some(up.direct_path);
@@ -1267,6 +1295,7 @@ impl Conn {
                 a.file_sha256 = Some(up.file_sha256.to_vec());
                 a.file_length = Some(up.file_length);
                 a.media_key_timestamp = Some(up.media_key_timestamp);
+                a.streaming_sidecar = up.streaming_sidecar;
                 a.mimetype = Some("audio/ogg; codecs=opus".into());
                 a.seconds = Some(voice.seconds);
                 a.ptt = Some(true);
@@ -1501,6 +1530,7 @@ async fn media_message(client: &Client, path: &std::path::Path, caption: &str, t
         vm.file_sha256 = Some(up.file_sha256.to_vec());
         vm.file_length = Some(up.file_length);
         vm.media_key_timestamp = Some(up.media_key_timestamp);
+        vm.streaming_sidecar = up.streaming_sidecar;
         vm.mimetype = Some("video/mp4".into());
         vm.seconds = Some(v.seconds);
         if v.w > 0 && v.h > 0 {
