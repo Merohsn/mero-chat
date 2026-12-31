@@ -1774,11 +1774,11 @@ async fn load_info(client: &Client, chat: &str) -> Vec<Net> {
 /// the forwarding count `score` (0: your own message, which isn't marked).
 /// Which kind of media a message carries, if it carries any (what a forward has to re-upload).
 fn media_kind(m: &wa::Message) -> Option<&'static str> {
-    if m.image_message.is_some() {
+    if m.image_message.as_option().is_some() {
         Some("photo")
-    } else if m.video_message.is_some() {
+    } else if m.video_message.as_option().is_some() {
         Some("video")
-    } else if m.document_message.is_some() || m.document_with_caption_message.is_some() {
+    } else if m.document_message.as_option().is_some() || m.document_with_caption_message.as_option().is_some() {
         Some("document")
     } else {
         None
