@@ -436,12 +436,30 @@ impl Conn {
                 ctx.quoted_message = MessageField::some(quoted);
             }
             ctx.mentioned_jid = mentions;
+            // kept in case the server won't take the preview: the message itself must go out
+            let plain = if link.is_some() {
+                Some(if quote.is_some() || !ctx.mentioned_jid.is_empty() {
+                    wa::Message::text_with_context(text.clone(), ctx.clone())
+                } else {
+                    wa::Message::text(text.clone())
+                })
+            } else {
+                None
+            };
             let msg = if quote.is_some() || !ctx.mentioned_jid.is_empty() { wa::Message::text_with_context(text, ctx) } else { wa::Message::text(text) };
             let msg = match link {
                 Some(l) => with_link_preview(msg, &l),
                 None => msg,
             };
-            let error = send_with_id(&client, &chat, id.clone(), msg, ephemeral).await.err();
+            let mut error = send_with_id(&client, &chat, id.clone(), msg, ephemeral).await.err();
+            // A preview the server rejects must not cost him the message: the same text goes
+            // again without the card, with the same id, so a copy that did arrive is ignored.
+            if error.is_some()
+                && let Some(plain) = plain
+            {
+                log::warn!("link preview rejected ({}), sending the text without it", error.as_deref().unwrap_or(""));
+                error = send_with_id(&client, &chat, id.clone(), plain, ephemeral).await.err();
+            }
             let _ = tx.send(Net::Sent { chat, id, error });
             wake();
         });
@@ -2345,6 +2363,12 @@ async fn fetch_one(client: &Arc<Client>, src: &StickerSource) -> Result<Vec<u8>,
 }
 
 /// Turns a text message into one carrying a link preview card (an extended text message).
+/// The message a text with a link preview is built as. The send path uses this, and
+/// `--demo --link-test` prints what it makes of a few shapes of text.
+pub fn message_with_preview(text: &str, l: &crate::store::LinkPreview) -> wa::Message {
+    with_link_preview(wa::Message::text(text.to_string()), l)
+}
+
 fn with_link_preview(mut msg: wa::Message, l: &crate::store::LinkPreview) -> wa::Message {
     let mut e = msg.extended_text_message.take().unwrap_or_default();
     if e.text.is_none() {
@@ -2355,7 +2379,12 @@ fn with_link_preview(mut msg: wa::Message, l: &crate::store::LinkPreview) -> wa:
     // matchedText is the link as written in the text
     let matched = crate::links::find(&text).into_iter().find(|(_, u)| *u == l.url).map(|(r, _)| text[r].to_string()).unwrap_or_else(|| l.url.clone());
     e.matched_text = Some(matched);
-    e.title = Some(l.title.clone());
+    // WhatsApp Web sends the canonical URL with every preview; the server rejects a preview
+    // that carries a matched text and a title without it.
+    e.canonical_url = Some(l.url.clone());
+    if !l.title.is_empty() {
+        e.title = Some(l.title.clone());
+    }
     if !l.description.is_empty() {
         e.description = Some(l.description.clone());
     }
@@ -2363,6 +2392,15 @@ fn with_link_preview(mut msg: wa::Message, l: &crate::store::LinkPreview) -> wa:
         e.jpeg_thumbnail = Some(l.thumb.clone());
     }
     e.preview_type = Some(wa::message::extended_text_message::PreviewType::NONE);
+    log::info!(
+        "link preview: text {} chars, matched {}, canonical {}, title {} chars, description {} chars, thumbnail {} bytes",
+        text.chars().count(),
+        e.matched_text.as_deref().map_or(0, |m| m.chars().count()),
+        e.canonical_url.as_deref().map_or(0, |c| c.chars().count()),
+        e.title.as_deref().map_or(0, |t| t.chars().count()),
+        e.description.as_deref().map_or(0, |d| d.chars().count()),
+        e.jpeg_thumbnail.as_ref().map_or(0, |t| t.len())
+    );
     msg.extended_text_message = MessageField::some(e);
     msg
 }

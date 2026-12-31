@@ -11506,6 +11506,28 @@ impl crate::backend::App for App {
         if self.demo && std::env::args().any(|a| a == "--missed") && !MISSED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.handle(ctx, crate::demo::missed_event());
         }
+        // `--demo --link-test`: what a message with a link is built as, for a few shapes of
+        // text, written to link-test.txt in the headless folder (for CI to print)
+        static LINKTEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.demo && std::env::args().any(|a| a == "--link-test") && !LINKTEST.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let meet = "https://meet.google.com/isb-eiia-saj";
+            let cases = [
+                ("url only", meet.to_string()),
+                ("url in a sentence", format!("call me here {meet} at nine")),
+                ("url after text and a space", format!("here you go {meet} ")),
+                ("url twice", format!("{meet} and again {meet}")),
+            ];
+            for (name, text) in cases {
+                match crate::links::first(&text) {
+                    Some(u) => {
+                        let l = crate::store::LinkPreview { url: u.clone(), title: "Google Meet".into(), description: String::new(), thumb: Vec::new() };
+                        let msg = crate::net::message_with_preview(&text, &l);
+                        crate::sys::test_note("link-test.txt", &format!("{name} | found {u} | {msg:?}"));
+                    }
+                    None => crate::sys::test_note("link-test.txt", &format!("{name} | no link found")),
+                }
+            }
+        }
         // `--demo --groupcall`: a group call on screen, with people on it (for testing)
         static GROUPCALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if self.demo && std::env::args().any(|a| a == "--groupcall") && !GROUPCALL.swap(true, std::sync::atomic::Ordering::Relaxed) {
