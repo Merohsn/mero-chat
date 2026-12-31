@@ -776,18 +776,26 @@ impl App {
         changed |= switch_row(ui, pal, "Message notifications", "Show notifications for new messages", &mut self.settings.notifications);
         changed |= switch_row(ui, pal, "Show previews", "Show the message text in new message alerts", &mut self.settings.previews);
         changed |= switch_row(ui, pal, "Reaction notifications", "Show notifications when someone reacts to your messages", &mut self.settings.reaction_alerts);
-        let background_note = if crate::store::portable() {
-            "Keep Mero Chat in the tray after you close the window, so notifications still come. A portable copy does not start with Windows."
-        } else {
-            "Keep Mero Chat in the tray after you close the window, and start it with Windows, so notifications still come"
-        };
-        if switch_row(
+        let mut startup_changed = false;
+        startup_changed |= switch_row(
             ui,
             pal,
-            "Background notifications",
-            background_note,
+            "Close to the tray",
+            "Closing the window keeps Mero Chat running in the tray, so notifications still come. Quit it from the tray icon.",
             &mut self.settings.background,
-        ) {
+        );
+        startup_changed |= switch_row(
+            ui,
+            pal,
+            "Start with Windows",
+            if crate::store::portable() {
+                "Open Mero Chat in the tray when you sign in to Windows (this portable copy adds one entry to your startup list)"
+            } else {
+                "Open Mero Chat in the tray when you sign in to Windows"
+            },
+            &mut self.settings.autostart,
+        );
+        if startup_changed {
             self.settings.apply_background(ui.ctx(), !self.demo);
             changed = true;
         }

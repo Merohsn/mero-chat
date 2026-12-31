@@ -536,9 +536,9 @@ pub fn set_autostart(on: bool) {
         return;
     }
     use windows_sys::Win32::System::Registry::RegDeleteKeyValueW;
-    // A portable copy leaves nothing outside its own folder, so it never adds itself to the
-    // startup list, and clears an entry an installed copy left behind.
-    if on && !crate::store::portable() {
+    // A portable copy only adds itself when "Start with Windows" is turned on, and clears the
+    // entry when it is turned off again.
+    if on {
         if let Ok(exe) = std::env::current_exe() {
             set(RUN_KEY, Some(TITLE), &format!("\"{}\" --background", exe.display()));
         }

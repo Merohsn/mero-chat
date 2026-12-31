@@ -153,6 +153,9 @@ pub struct Msg {
     /// Someone deleted it for everyone, but anti-delete kept it here (shown as "deleted").
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
+    /// Why it didn't go out, kept so the reason stays under the message (not only in a notice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     #[serde(default)]
     pub forwarded: bool,
     /// How many times it was forwarded on its way here (from 5 it's "Forwarded many times").

@@ -53,11 +53,15 @@ static CTRL_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// "Background notifications" is on: closing the window hides it instead of quitting.
 pub static KEEP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Started by Windows at sign-in with no window: the tray icon is how it is reached.
+pub static STARTED_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How often frames run while hidden and something asks for constant repaints (animations).
 const HIDDEN_TICK: Duration = Duration::from_millis(500);
 
 /// `hidden`: start with the window hidden (started with Windows, in the background).
 pub fn run<A: App, F: FnOnce(&egui::Context) -> A>(builder: ViewportBuilder, hidden: bool, make: F) -> Result<(), String> {
+    STARTED_HIDDEN.store(hidden, std::sync::atomic::Ordering::SeqCst);
     let builder = test_placement(builder).with_visible(!hidden);
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()

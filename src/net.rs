@@ -386,9 +386,16 @@ impl Conn {
         self.client().map(|c| c.generate_message_id().to_string())
     }
 
+    /// Says plainly that it didn't go out, instead of leaving it looking pending for ever.
+    fn not_sent(&self, chat: String, id: String) {
+        let _ = self.tx.send(Net::Sent { chat, id, error: Some("not connected".into()) });
+        let wake = self.wake.clone();
+        wake();
+    }
+
     pub fn send_text(&self, chat: String, id: String, text: String, quote: Option<(Quote, bool)>, mentions: Vec<String>, link: Option<crate::store::LinkPreview>, ephemeral: u32) {
         self.flush_held(&chat);
-        let Some(client) = self.client() else { return };
+        let Some(client) = self.client() else { return self.not_sent(chat, id); };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         self.rt.spawn(async move {
@@ -421,7 +428,7 @@ impl Conn {
     /// Uploads a file and sends it as a photo (images) or a document.
     pub fn send_file(&self, chat: String, id: String, path: PathBuf, caption: String, ephemeral: u32) {
         self.flush_held(&chat);
-        let Some(client) = self.client() else { return };
+        let Some(client) = self.client() else { return self.not_sent(chat, id); };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let contacts = self.status_contacts.lock().unwrap().clone();
@@ -677,7 +684,7 @@ impl Conn {
     /// Sends a sticker from the local sticker cache.
     pub fn send_sticker(&self, chat: String, id: String, hash: String, ephemeral: u32) {
         self.flush_held(&chat);
-        let Some(client) = self.client() else { return };
+        let Some(client) = self.client() else { return self.not_sent(chat, id); };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         self.rt.spawn(async move {
@@ -1212,7 +1219,7 @@ impl Conn {
     /// Sends a recorded voice message (Opus in Ogg, like the phones send).
     pub fn send_voice(&self, chat: String, id: String, voice: crate::audio::Voice, ephemeral: u32) {
         self.flush_held(&chat);
-        let Some(client) = self.client() else { return };
+        let Some(client) = self.client() else { return self.not_sent(chat, id); };
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         self.rt.spawn(async move {

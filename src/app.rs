@@ -360,6 +360,15 @@ pub struct App {
     stick_bottom: bool,
     /// How many of the newest messages the open chat shows.
     shown: usize,
+    /// How tall each message came out last time it was laid out, so scrolling only builds the
+    /// messages on screen instead of every one of them every frame.
+    msg_h: HashMap<String, f32>,
+    /// The chat and the bubble width those heights were measured at.
+    msg_for: String,
+    msg_w: f32,
+    /// How many times a failed send has been tried again by itself.
+    retries: HashMap<String, u8>,
+    last_retry: Instant,
     typing_sent: Option<(String, Instant)>,
     emoji_open: bool,
     /// Rows the message box needed last frame (it grows with them, up to 6).
@@ -790,10 +799,15 @@ struct Settings {
     /// Your own sound's file name (in `sounds\`), kept while a built-in one is picked.
     #[serde(default)]
     custom: String,
-    /// Keep running in the tray after the window is closed, and start with Windows, so
-    /// notifications still come.
-    #[serde(default)]
+    /// Closing the window keeps Mero Chat running in the tray, so notifications still come.
+    #[serde(default = "yes")]
     background: bool,
+    /// Starts Mero Chat in the tray when you sign in to Windows.
+    #[serde(default = "yes")]
+    autostart: bool,
+    /// Bumped when a version moves a default, so an older file is moved once.
+    #[serde(default)]
+    v: u32,
     /// All notifications are muted until then (picked in the tray menu): unix seconds,
     /// -1 = until unmuted, 0 = not muted.
     #[serde(default)]
@@ -923,6 +937,13 @@ impl Settings {
         if s.custom.is_empty() && !s.sound.is_empty() && !s.sound.starts_with("preset:") {
             s.custom = s.sound.clone();
         }
+        // 0.1.5: closing to the tray and starting with Windows are on unless he turned them
+        // off (a portable copy only adds a startup entry when he asks for one)
+        if s.v < 2 {
+            s.background = true;
+            s.autostart = !crate::store::portable();
+            s.v = 2;
+        }
         s
     }
     fn save(&self) {
@@ -933,11 +954,15 @@ impl Settings {
     /// Turns running in the background (tray icon, start with Windows) on or off to match.
     /// `autostart: false` (demo mode) leaves Windows' startup list alone.
     fn apply_background(&self, ctx: &egui::Context, autostart: bool) {
-        crate::backend::KEEP_RUNNING.store(self.background, std::sync::atomic::Ordering::SeqCst);
+        // Started at sign-in with no window: the tray icon has to be there even when closing
+        // to the tray is off, or there would be no window and no way to open one.
+        let hidden = crate::backend::STARTED_HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
+        let keep = self.background || hidden;
+        crate::backend::KEEP_RUNNING.store(keep, std::sync::atomic::Ordering::SeqCst);
         let c = ctx.clone();
-        crate::sys::tray(self.background, Arc::new(move || c.request_repaint()));
+        crate::sys::tray(keep, Arc::new(move || c.request_repaint()));
         if autostart {
-            crate::sys::set_autostart(self.background);
+            crate::sys::set_autostart(self.autostart);
         }
     }
     fn apply(&self, ctx: &egui::Context) {
@@ -1263,6 +1288,11 @@ impl App {
             focused: true,
             stick_bottom: true,
             shown: 120,
+            msg_h: HashMap::new(),
+            msg_for: String::new(),
+            msg_w: 0.0,
+            retries: HashMap::new(),
+            last_retry: Instant::now(),
             typing_sent: None,
             emoji_open: std::env::args().any(|a| a == "--stickers"),
             composer_rows: 1,
@@ -1552,6 +1582,40 @@ impl App {
         self.notices.push((s.into(), Instant::now()));
     }
 
+    /// Sends again what didn't go out: messages written while the connection was down, and
+    /// ones that failed. Each keeps its id, so WhatsApp ignores one that did arrive.
+    fn retry_failed(&mut self, ctx: &egui::Context) {
+        if self.demo || !self.connected || self.conn.is_none() {
+            return;
+        }
+        let mut todo: Vec<(i64, String, String)> = Vec::new();
+        for c in self.store.chats.values() {
+            for m in &c.messages {
+                if !m.from_me {
+                    continue;
+                }
+                let waiting = m.status == Status::Pending && !self.pending_sends.contains(&m.id);
+                if m.status != Status::Error && !waiting {
+                    continue;
+                }
+                if self.retries.get(&m.id).copied().unwrap_or(0) >= 3 {
+                    continue;
+                }
+                let can = m.kind == Kind::Text
+                    || m.kind == Kind::Sticker
+                    || (m.kind != Kind::Voice && m.media.as_ref().is_some_and(|d| d.local.as_ref().is_some_and(|p| p.exists())));
+                if can {
+                    todo.push((m.ts, c.id.clone(), m.id.clone()));
+                }
+            }
+        }
+        todo.sort();
+        for (_, chat, id) in todo.into_iter().take(40) {
+            *self.retries.entry(id.clone()).or_insert(0) += 1;
+            self.run(ctx, Action::Retry(chat, id));
+        }
+    }
+
     // ------------------------------------------------------------------ network events
 
     fn handle(&mut self, ctx: &egui::Context, n: Net) {
@@ -1604,6 +1668,8 @@ impl App {
                         c.subscribe_presence(j);
                     }
                 }
+                // anything that didn't go out while it was down goes now
+                self.retry_failed(ctx);
             }
             Net::Disconnected => {
                 self.connected = false;
@@ -1807,6 +1873,9 @@ impl App {
                 if let Some(c) = self.store.chats.get_mut(&chat) {
                     if let Some(i) = c.find(&id) {
                         let m = &mut c.messages[i];
+                        // kept on the message itself, so the reason is still there after the
+                        // notice has gone
+                        m.error = error.clone();
                         if error.is_some() {
                             m.status = Status::Error;
                         } else if m.status < Status::Sent {
@@ -1814,8 +1883,14 @@ impl App {
                         }
                     }
                 }
-                if let Some(e) = error {
-                    self.notice(format!("Message not sent: {}", crate::net::short_error(&e)));
+                match error {
+                    Some(e) => {
+                        log::warn!("not sent: {e}");
+                        self.notice(format!("Message not sent: {}", crate::net::short_error(&e)));
+                    }
+                    None => {
+                        self.retries.remove(&id);
+                    }
                 }
                 self.store.dirty = true;
             }
@@ -2645,14 +2720,17 @@ impl App {
             status: if self.demo { Status::Read } else { Status::Pending },
             ..Default::default()
         };
-        self.pending_sends.insert(id.clone());
         self.store.chat(&chat).upsert(msg);
         self.store.dirty = true;
         self.drafts.remove(&chat);
         self.stick_bottom = true;
-        if let Some(conn) = &self.conn {
-            conn.send_text(chat.clone(), id, text, quote, mentions, link, self.store.chats.get(&chat).map_or(0, |c| c.ephemeral));
-            conn.typing(chat, false);
+        // written while the connection is down: it waits, and goes out when it's back
+        if self.connected {
+            if let Some(conn) = &self.conn {
+                self.pending_sends.insert(id.clone());
+                conn.send_text(chat.clone(), id, text, quote, mentions, link, self.store.chats.get(&chat).map_or(0, |c| c.ephemeral));
+                conn.typing(chat, false);
+            }
         }
         self.typing_sent = None;
     }
@@ -2671,15 +2749,17 @@ impl App {
             None => format!("DEMO{}", now()),
         };
         let msg = Msg { id: id.clone(), from_me: true, ts: now(), text: text.clone(), status: if self.demo { Status::Read } else { Status::Pending }, ..Default::default() };
-        self.pending_sends.insert(id.clone());
         self.store.chat(&chat).upsert(msg);
         self.store.dirty = true;
         if self.open.as_deref() == Some(chat.as_str()) {
             self.stick_bottom = true;
         }
-        if let Some(conn) = &self.conn {
-            let eph = self.store.chats.get(&chat).map_or(0, |c| c.ephemeral);
-            conn.send_text(chat, id, text, None, vec![], None, eph);
+        if self.connected {
+            if let Some(conn) = &self.conn {
+                let eph = self.store.chats.get(&chat).map_or(0, |c| c.ephemeral);
+                self.pending_sends.insert(id.clone());
+                conn.send_text(chat, id, text, None, vec![], None, eph);
+            }
         }
     }
 
@@ -3146,6 +3226,7 @@ impl App {
                 self.pending_sends.insert(id.clone());
                 if let Some(m) = self.store.chats.get_mut(&c).and_then(|ch| ch.find(&id).map(|i| &mut ch.messages[i])) {
                     m.status = Status::Pending;
+                    m.error = None;
                 }
                 self.store.dirty = true;
             }
@@ -7149,6 +7230,12 @@ impl App {
         let start = total.saturating_sub(self.shown);
         let width = ui.available_width();
         let maxw = ((width - 120.0) * 0.72).clamp(220.0, 640.0);
+        // heights belong to one chat at one width; a different one is measured afresh
+        if self.msg_for != id || (self.msg_w - maxw).abs() > 0.5 {
+            self.msg_h.clear();
+            self.msg_for = id.to_string();
+            self.msg_w = maxw;
+        }
         let stick = std::mem::replace(&mut self.stick_bottom, false);
         let pending = self.scroll_to.take();
         // (egui's stick-to-bottom would override an offset we set, e.g. a jump up from the bottom)
@@ -7197,7 +7284,8 @@ impl App {
         let selecting = self.select.is_some();
         self.select_k = ease(ui.ctx().animate_bool_with_time(Id::new("select-k"), selecting, anim_secs(0.16)));
         let mut toggles: Vec<(String, bool)> = vec![];
-        let out = sa.show(ui, |ui| {
+        let mut heights = std::mem::take(&mut self.msg_h);
+        let out = sa.show_viewport(ui, |ui, vp| {
             let top = ui.cursor().top();
             ui.add_space(10.0);
             if start > 0 {
@@ -7221,7 +7309,21 @@ impl App {
             let mut prev_sender: Option<(bool, String)> = None;
             for i in start..total {
                 let m = self.store.chats[id].messages[i].clone();
+                let y_before = ui.cursor().top() - top;
                 let d = day_of(m.ts);
+                // measured before and well out of sight: take its space, don't lay it out
+                if let Some(ch) = heights.get(&m.id).copied() {
+                    if y_before + ch < vp.min.y - 600.0 || y_before > vp.max.y + 600.0 {
+                        if d != prev_day {
+                            days.push(y_before);
+                            prev_day = d;
+                            prev_sender = None;
+                        }
+                        ys.push((m.id.clone(), y_before, ch));
+                        ui.add_space(ch);
+                        continue;
+                    }
+                }
                 if d != prev_day {
                     prev_day = d;
                     prev_sender = None;
@@ -7271,6 +7373,17 @@ impl App {
                 } else {
                     self.bubble(ui, id, &m, is_group, first, maxw, hl, actions);
                 }
+                // it didn't go out: say why, right there, and let him try again
+                let failed = m.error.clone().or_else(|| (m.status == Status::Error).then(|| "it didn't go out".to_string()));
+                if let Some(e) = failed {
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new(format!("{} Not sent: {e}", "⚠")).color(pal.danger).size(12.0));
+                        if ui.small_button("Try again").clicked() {
+                            actions.push(Action::Retry(id.to_string(), m.id.clone()));
+                        }
+                    });
+                }
                 let mh = ui.cursor().top() - top - y;
                 if self.select_k > 0.0 && m.kind != Kind::System {
                     // (with the gap above it, so picked rows next to each other join up)
@@ -7283,7 +7396,9 @@ impl App {
                 }
                 ys.push((m.id.clone(), y, mh));
                 ui.add_space(2.0);
+                heights.insert(m.id.clone(), ui.cursor().top() - top - y_before);
             }
+            self.msg_h = std::mem::take(&mut heights);
             ui.add_space(12.0);
             shapes_to = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx());
         });
@@ -11290,6 +11405,18 @@ impl crate::backend::App for App {
         if self.demo && std::env::args().any(|a| a == "--missed") && !MISSED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.handle(ctx, crate::demo::missed_event());
         }
+        // `--demo --failed`: an own message that didn't go out, with the reason (for testing)
+        static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.demo && std::env::args().any(|a| a == "--failed") && !FAILED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if let Some(c) = self.open.clone() {
+                if let Some(ch) = self.store.chats.get_mut(&c) {
+                    if let Some(m) = ch.messages.iter_mut().rev().find(|m| m.from_me) {
+                        m.status = Status::Error;
+                        m.error = Some("the connection dropped".into());
+                    }
+                }
+            }
+        }
         // `--demo --show info|new|starred|poll|group|forward`: opens that panel or dialog once (for testing)
         static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if self.demo && !SHOWN.swap(true, std::sync::atomic::Ordering::Relaxed) {
@@ -11437,6 +11564,11 @@ impl crate::backend::App for App {
         }
         if self.store.dirty {
             ctx.request_repaint_after(Duration::from_secs(9));
+        }
+        // what failed, or was written while the connection was down, gets another go
+        if self.connected && !self.demo && self.last_retry.elapsed() > Duration::from_secs(25) {
+            self.last_retry = Instant::now();
+            self.retry_failed(ctx);
         }
         // window title with the unread count
         let unread = self.store.chats.values().filter(|c| (c.unread > 0 || c.marked_unread) && !c.muted(now()) && !c.archived && !c.hidden).count();
