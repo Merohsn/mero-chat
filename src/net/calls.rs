@@ -47,6 +47,8 @@ pub enum CallNet {
     Elsewhere { id: String, answered: bool },
     /// Placing or answering didn't work.
     Failed { error: String },
+    /// Who is on a group call: their chat, and whether they have joined.
+    People(Vec<(String, bool)>),
 }
 
 /// A call's video: encoded H.264 from the camera, and where the other person's goes.
@@ -140,7 +142,41 @@ impl Conn {
                         return;
                     }
                     emit(CallNet::Placed { id: h.call_id().to_string() });
-                    watch(h, true, emit).await;
+                    watch(h, true, false, emit).await;
+                }
+                Err(error) => emit(CallNet::Failed { error }),
+            }
+        });
+    }
+
+    /// Calls a group: every member's phone rings, and the call starts when someone joins.
+    pub fn place_group_call(&self, group: String, ends: Ends) {
+        let emit = self.emit_call();
+        let Some(client) = self.client() else {
+            emit(CallNet::Failed { error: "Not connected to WhatsApp right now.".into() });
+            return;
+        };
+        calls().cancel = false;
+        self.rt.spawn(async move {
+            let r = async {
+                let j: Jid = group.parse().map_err(|_| "That isn't a WhatsApp group.".to_string())?;
+                log::info!("call: calling a group, {}", if use_mlow() { "MLOW" } else { "Opus" });
+                let voip = client.voip();
+                let b = voip.group_call_by_id(&j);
+                let b = if use_mlow() { b.audio(ends.mic, ends.speaker) } else { b.audio_opus(ends.mic, ends.speaker) };
+                calls().video_started = false;
+                b.start().await.map_err(friendly)
+            }
+            .await;
+            match r {
+                Ok(h) => {
+                    log::info!("call {}: group offer sent", h.call_id());
+                    if !keep(&h) {
+                        let _ = h.terminate().await;
+                        return;
+                    }
+                    emit(CallNet::Placed { id: h.call_id().to_string() });
+                    watch(h, true, true, emit).await;
                 }
                 Err(error) => emit(CallNet::Failed { error }),
             }
@@ -155,6 +191,8 @@ impl Conn {
             emit(CallNet::Failed { error: "That call has ended.".into() });
             return;
         };
+        // a group offer carries the group; the accept path takes either
+        let group = incoming.group.is_some();
         calls().cancel = false;
         self.rt.spawn(async move {
             log::info!("call {id}: answering, video {}", video.is_some());
@@ -169,7 +207,7 @@ impl Conn {
             match b.start().await {
                 Ok(h) => {
                     if keep(&h) {
-                        watch(h, false, emit).await;
+                        watch(h, false, group, emit).await;
                     } else {
                         let _ = h.terminate().await;
                     }
@@ -254,11 +292,13 @@ fn keep(h: &CallHandle) -> bool {
 }
 
 /// Follows a call until it ends, telling the UI where it is.
-async fn watch(h: CallHandle, outgoing: bool, emit: impl Fn(CallNet)) {
+async fn watch(h: CallHandle, outgoing: bool, group: bool, emit: impl Fn(CallNet)) {
     let id = h.call_id().to_string();
     let mut events = h.take_events();
     let started = Instant::now();
     let (mut last, mut active, mut failed) = (None, false, None::<String>);
+    // who's on a group call, as last told to the UI
+    let mut people: Vec<(String, bool)> = Vec::new();
     enum Step {
         Ended,
         Event(Option<CallEvent>),
@@ -286,6 +326,20 @@ async fn watch(h: CallHandle, outgoing: bool, emit: impl Fn(CallNet)) {
         if crate::camera::take_peer_keyframe() {
             h.request_peer_keyframe(whatsapp_rust::voip::KeyframeUrgency::Coalesced);
         }
+        // who is on the group call now
+        if group {
+            let now_people: Vec<(String, bool)> = match h.group_state() {
+                Some(s) => match s.snapshot() {
+                    Some(u) => u.participants.iter().map(|p| (jid_str(&p.jid), p.state.as_deref() == Some("connected"))).collect(),
+                    None => Vec::new(),
+                },
+                None => Vec::new(),
+            };
+            if now_people != people {
+                people = now_people;
+                emit(CallNet::People(people.clone()));
+            }
+        }
         let phase = match h.phase() {
             None | Some(CallPhase::Ended) => break,
             Some(CallPhase::Active) => Some(Phase::Active),
@@ -303,7 +357,7 @@ async fn watch(h: CallHandle, outgoing: bool, emit: impl Fn(CallNet)) {
             }
             last = phase;
         }
-        if outgoing && !active && started.elapsed() > RING_FOR {
+        if outgoing && !group && !active && started.elapsed() > RING_FOR {
             log::info!("call {id}: nobody answered in {RING_FOR:?}");
             let _ = h.terminate().await;
             emit(CallNet::Ended { id: id.clone(), end: End::NoAnswer });

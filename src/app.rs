@@ -231,6 +231,8 @@ enum Action {
     Favorite(String, bool),
     /// Call a person (true: a video call).
     Call(String, bool),
+    /// Call a group (voice).
+    CallGroup(String),
     /// Show a profile picture big.
     ViewPhoto(String),
     /// Pick a new photo for yourself ("") or a group; or remove it.
@@ -531,6 +533,8 @@ struct Call {
     /// Their camera is on; they ask to make it a video call.
     peer_on: bool,
     peer_asks: bool,
+    /// A group call: who is on it (their chat, and whether they have joined).
+    people: Vec<(String, bool)>,
     /// Their picture and yours on screen, with the frame number each shows.
     peer_tex: Option<(u64, TextureHandle)>,
     own_tex: Option<(u64, TextureHandle)>,
@@ -559,6 +563,7 @@ impl Call {
             peer: None,
             peer_on: false,
             peer_asks: false,
+            people: Vec::new(),
             peer_tex: None,
             own_tex: None,
             ended: None,
@@ -2903,6 +2908,7 @@ impl App {
                 }
             }
             Action::Call(c, video) => self.start_call(c, video),
+            Action::CallGroup(c) => self.start_group_call(c),
             Action::ViewPhoto(j) => {
                 self.photo = Some((j, Instant::now()));
                 self.photo_tex = None;
@@ -4905,6 +4911,16 @@ impl App {
                 }
             }
         }
+        // a group: a voice call to everyone in it
+        if is_group && id != STATUS {
+            let b = Rect::from_center_size(pos2(head.right() - 132.0, head.center().y), vec2(40.0, 40.0));
+            let r = ui.interact(b, Id::new("group-call-btn"), Sense::click());
+            hover_circle(ui, &r, b.center(), 20.0, pal.hover);
+            ui.painter().text(b.center(), Align2::CENTER_CENTER, icon::PHONE, font(17.0), pal.dim);
+            if r.on_hover_text("Voice call").clicked() {
+                actions.push(Action::CallGroup(id.clone()));
+            }
+        }
         // the search bar slides out from under the header
         let ft = ease(ui.ctx().animate_bool_with_time(Id::new(("find-bar", &id)), self.find.is_some(), anim_secs(0.16)));
         let find_h = (52.0 * ft).round();
@@ -5480,9 +5496,37 @@ impl App {
         self.call = Some(call);
     }
 
+    /// Calls a group: every member's phone rings, and the call starts when someone joins.
+    fn start_group_call(&mut self, group: String) {
+        if self.call.is_some() {
+            self.notice("You're already on a call");
+            return;
+        }
+        if !group.ends_with("@g.us") {
+            return;
+        }
+        if !self.demo && (!self.connected || self.conn.is_none()) {
+            self.notice("Not connected to WhatsApp right now");
+            return;
+        }
+        let (audio, ends) = match crate::call::CallAudio::open(true, crate::call::Tone::None) {
+            Ok((a, Some(e))) => (a, e),
+            Ok(_) => return,
+            Err(e) => {
+                self.notice(e);
+                return;
+            }
+        };
+        let mut call = Call::new(String::new(), group.clone(), Some(group.clone()), false, false, CallState::Calling, self.demo);
+        call.audio = Some(audio);
+        if let Some(c) = self.conn.as_ref().filter(|_| !self.demo) {
+            c.place_group_call(group, ends);
+        }
+        self.call = Some(call);
+    }
+
     /// Turns the camera on for `call`: the ends for the call, or None (no video) when the
-    /// picture can't be shown. Without a camera they get no picture from you, but you see theirs.
-    fn open_video(&mut self, call: &mut Call) -> Option<crate::net::VideoEnds> {
+    /// picture can't be shown. Without a camera they get no picture from you, but you see theirs.    fn open_video(&mut self, call: &mut Call) -> Option<crate::net::VideoEnds> {
         let wake = self.wake.clone();
         if call.demo {
             // the test camera through the real encoder and decoder stands in for them
@@ -5734,6 +5778,11 @@ impl App {
                 self.call_log(&chat, out, video, &log, &id);
                 self.end_call_ui(shown);
             }
+            CallNet::People(p) => {
+                if let Some(c) = self.call.as_mut() {
+                    c.people = p;
+                }
+            }
             CallNet::Missed { id, from, video } => {
                 let from = self.store.canon(&from);
                 let here = self.call.as_ref().is_some_and(|c| c.id == id && c.state == CallState::Incoming);
@@ -5878,7 +5927,12 @@ impl App {
     }
 
     fn call_names(&self, c: &Call) -> (String, String) {
-        let name = self.store.person_name(&c.chat).trim_start_matches("~ ").to_string();
+        // a group call is named by its group
+        let name = match &c.group {
+            Some(g) => self.store.chats.get(g).map_or_else(|| self.store.person_name(g), |ch| self.store.chat_name(ch)),
+            None => self.store.person_name(&c.chat),
+        };
+        let name = name.trim_start_matches("~ ").to_string();
         let status = match (&c.ended, c.state) {
             (Some((_, why)), _) => why.clone(),
             (_, CallState::Incoming) => match &c.group {
@@ -6001,6 +6055,9 @@ impl App {
         let own = c.own_tex.as_ref().map(|(_, t)| t.clone());
         let far = c.audio.as_ref().map_or(0.0, |a| a.far_level());
         let mic = if c.muted { 0.0 } else { c.audio.as_ref().map_or(0.0, |a| a.mic_level()) };
+        // a group call: who is on it, by name, and whether they have joined
+        let is_group = c.group.is_some();
+        let group_people: Vec<(String, bool)> = c.people.iter().map(|(j, on)| (self.store.person_name(&self.store.canon(j)), *on)).collect();
         let ended = c.ended.is_some();
         let screen = ctx.content_rect();
         let t = ease((since.elapsed().as_secs_f32() / anim_secs(0.22).max(0.001)).min(1.0));
@@ -6054,6 +6111,20 @@ impl App {
                 let gx = screen.center().x - g.size().x / 2.0;
                 put(p, g, gx, ac.y + 84.0, white);
                 p.text(pos2(screen.center().x, ac.y + 136.0), Align2::CENTER_CENTER, &status, font(16.0), dim);
+                // who's on a group call
+                if is_group && !group_people.is_empty() {
+                    let mut y = ac.y + 170.0;
+                    for (who, on) in group_people.iter().take(8) {
+                        let g = p.layout_no_wrap(who.clone(), font(14.0), white);
+                        let x = screen.center().x - g.size().x / 2.0;
+                        p.circle_filled(pos2(x - 12.0, y + g.size().y / 2.0), 4.0, if *on { theme::hex(0x25d366) } else { dim });
+                        p.galley(pos2(x, y), g, white);
+                        y += 24.0;
+                    }
+                    if group_people.len() > 8 {
+                        p.text(pos2(screen.center().x, y), Align2::CENTER_CENTER, format!("and {} more", group_people.len() - 8), font(13.0), dim);
+                    }
+                }
                 p.text(pos2(screen.center().x, screen.top() + 28.0), Align2::CENTER_CENTER, format!("{}  End-to-end encrypted", icon::LOCK), font(12.5), dim);
             }
             // keep chatting: the call goes small
@@ -11424,6 +11495,17 @@ impl crate::backend::App for App {
         static MISSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if self.demo && std::env::args().any(|a| a == "--missed") && !MISSED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.handle(ctx, crate::demo::missed_event());
+        }
+        // `--demo --groupcall`: a group call on screen, with people on it (for testing)
+        static GROUPCALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.demo && std::env::args().any(|a| a == "--groupcall") && !GROUPCALL.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if let Some(g) = self.store.chats.keys().find(|j| j.ends_with("@g.us")).cloned() {
+                let mut call = Call::new("DEMOGROUPCALL".into(), g.clone(), Some(g.clone()), false, false, CallState::Active, true);
+                call.talking = Some(Instant::now());
+                let ids: Vec<String> = self.store.sorted_ids().into_iter().filter(|j| !j.ends_with("@g.us")).take(4).collect();
+                call.people = ids.into_iter().enumerate().map(|(i, j)| (j, i != 3)).collect();
+                self.call = Some(call);
+            }
         }
         // `--demo --pinned`: two chats pinned in a set order, to see the pinned group on top
         static PINNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
