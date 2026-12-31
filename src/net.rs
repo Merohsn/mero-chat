@@ -752,6 +752,39 @@ impl Conn {
         });
     }
 
+    /// Pins a chat on the phone too, so it stays at the top on every device instead of being
+    /// undone by the next sync.
+    pub fn pin(&self, chat: String) {
+        let Some(client) = self.client() else { return };
+        let tx = self.tx.clone();
+        self.rt.spawn(async move {
+            let Ok(j) = chat.parse::<Jid>() else { return };
+            if let Err(e) = client.chat_actions().pin_chat(&j).await {
+                let _ = tx.send(Net::Error(format!("Couldn't pin on the phone: {e}")));
+            }
+        });
+    }
+
+    /// Replays the phone's app state once after connecting. Pins, mutes, archives and the
+    /// favourite stickers are set on the phone: what was set before this computer was linked,
+    /// or while it was closed, is not in our copy of the state.
+    pub fn resync_state(&self) {
+        let Some(client) = self.client() else { return };
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        self.rt.spawn(async move {
+            // let the sync that runs right after connecting finish first
+            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+            match client.resync_app_state_collection(whatsapp_rust::WAPatchName::RegularLow).await {
+                Ok(_) => {
+                    let _ = tx.send(Net::StickersSynced);
+                    wake();
+                }
+                Err(e) => log::warn!("app state sync: {e}"),
+            }
+        });
+    }
+
     pub fn subscribe_presence(&self, chat: String) {
         let Some(client) = self.client() else { return };
         self.rt.spawn(async move {

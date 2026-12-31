@@ -408,6 +408,8 @@ pub struct App {
     sticker_index: Option<(Instant, HashMap<String, Vec<(i64, String, usize)>>)>,
     pal: Pal,
     groups_fetched: bool,
+    /// The phone's app state (pins, mutes, archives) has been replayed once this run.
+    state_synced: bool,
     pending_sends: HashSet<String>,
     /// Receipts that came before their message: message id -> ticks.
     early_receipts: HashMap<String, (Status, Vec<(String, Status, i64)>)>,
@@ -1316,6 +1318,7 @@ impl App {
             sticker_index: None,
             pal: theme::pal(true),
             groups_fetched: false,
+            state_synced: false,
             pending_sends: HashSet::new(),
             early_receipts: HashMap::new(),
             highlight: None,
@@ -1660,6 +1663,14 @@ impl App {
                         }
                     }
                 }
+                // what was pinned, muted or archived on the phone (before this computer was
+                // linked, or while it was closed) comes back from one replay of that state
+                if !self.state_synced {
+                    self.state_synced = true;
+                    if let Some(c) = &self.conn {
+                        c.resync_state();
+                    }
+                }
                 // retry what failed while offline; and whether the people you talk to most
                 // are online (the green dots in the list)
                 if let Some(c) = &self.conn {
@@ -1842,7 +1853,11 @@ impl App {
                 match meta {
                     Meta::Pinned(p) => {
                         c.pinned = p;
-                        if c.pin_ts() == 0 {
+                        if p == 0 {
+                            // the phone says it isn't pinned: that wins over a pin made here
+                            c.local_pin = 0;
+                            c.pin_order = 0;
+                        } else if c.pin_ts() == 0 {
                             c.pin_order = 0;
                         }
                     }
@@ -2444,6 +2459,7 @@ impl App {
         self.big_avatar = None;
         self.thumbs.clear();
         self.groups_fetched = false;
+        self.state_synced = false;
         self.phase = Phase::Starting;
         self.conn = Some(Conn::start(self.tx.clone(), self.wake.clone()));
     }
@@ -3119,6 +3135,10 @@ impl App {
                     ch.pin_order = 0;
                     if on {
                         ch.local_pin = now();
+                        // the phone is told too, or the next sync from it would unpin it here
+                        if let Some(conn) = &self.conn {
+                            conn.pin(c.clone());
+                        }
                     } else {
                         ch.local_pin = 0;
                         if ch.pinned > 0 {
@@ -11404,6 +11424,19 @@ impl crate::backend::App for App {
         static MISSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if self.demo && std::env::args().any(|a| a == "--missed") && !MISSED.swap(true, std::sync::atomic::Ordering::Relaxed) {
             self.handle(ctx, crate::demo::missed_event());
+        }
+        // `--demo --pinned`: two chats pinned in a set order, to see the pinned group on top
+        static PINNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if self.demo && std::env::args().any(|a| a == "--pinned") && !PINNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            // (Mom pinned last, so it goes above Family: the pinned group keeps the pin order)
+            for (i, want) in ["Mom", "Family"].iter().enumerate() {
+                let id = self.store.chats.values().find(|c| self.store.chat_name(c) == *want).map(|c| c.id.clone());
+                if let Some(id) = id {
+                    if let Some(ch) = self.store.chats.get_mut(&id) {
+                        ch.local_pin = now() - i as i64 * 60;
+                    }
+                }
+            }
         }
         // `--demo --failed`: an own message that didn't go out, with the reason (for testing)
         static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

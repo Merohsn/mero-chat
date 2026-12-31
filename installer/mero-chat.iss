@@ -2,7 +2,7 @@
 ; Built by ISCC in CI: see .github/workflows/windows.yml
 
 #define AppName "Mero Chat"
-#define AppVersion "0.1.5"
+#define AppVersion "0.1.6"
 #define AppExe "mero-chat.exe"
 #define AppUrl "https://github.com/Merohsn/mero-chat"
 
