@@ -11524,7 +11524,9 @@ impl crate::backend::App for App {
                         let msg = crate::net::message_with_preview(&text, &l);
                         crate::sys::test_note("link-test.txt", &format!("{name} | found {u} | {msg:?}"));
                     }
-                    None => crate::sys::test_note("link-test.txt", &format!("{name} | no link found")),
+                    None => {
+                        crate::sys::test_note("link-test.txt", &format!("{name} | no link found"));
+                    }
                 }
             }
         }

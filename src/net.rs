@@ -2379,9 +2379,6 @@ fn with_link_preview(mut msg: wa::Message, l: &crate::store::LinkPreview) -> wa:
     // matchedText is the link as written in the text
     let matched = crate::links::find(&text).into_iter().find(|(_, u)| *u == l.url).map(|(r, _)| text[r].to_string()).unwrap_or_else(|| l.url.clone());
     e.matched_text = Some(matched);
-    // WhatsApp Web sends the canonical URL with every preview; the server rejects a preview
-    // that carries a matched text and a title without it.
-    e.canonical_url = Some(l.url.clone());
     if !l.title.is_empty() {
         e.title = Some(l.title.clone());
     }
@@ -2393,10 +2390,9 @@ fn with_link_preview(mut msg: wa::Message, l: &crate::store::LinkPreview) -> wa:
     }
     e.preview_type = Some(wa::message::extended_text_message::PreviewType::NONE);
     log::info!(
-        "link preview: text {} chars, matched {}, canonical {}, title {} chars, description {} chars, thumbnail {} bytes",
+        "link preview: text {} chars, matched {}, title {} chars, description {} chars, thumbnail {} bytes",
         text.chars().count(),
         e.matched_text.as_deref().map_or(0, |m| m.chars().count()),
-        e.canonical_url.as_deref().map_or(0, |c| c.chars().count()),
         e.title.as_deref().map_or(0, |t| t.chars().count()),
         e.description.as_deref().map_or(0, |d| d.chars().count()),
         e.jpeg_thumbnail.as_ref().map_or(0, |t| t.len())
