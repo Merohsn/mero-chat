@@ -550,7 +550,7 @@ mod drop_target {
     use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, ReleaseStgMedium};
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
     use windows::Win32::UI::Shell::DROPFILES;
-    use windows::Win32::UI::WindowsAndMessaging::RegisterClipboardFormatW;
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows_sys::Win32::UI::Shell::DragQueryFileW;
 
@@ -691,9 +691,9 @@ mod drop_target {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let mut read = 0u32;
-            match unsafe { stream.Read(buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len() as u32, Some(&mut read)) } {
-                Ok(()) => {}
-                Err(_) => break,
+            let hr = unsafe { stream.Read(buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len() as u32, Some(&mut read)) };
+            if hr.is_err() {
+                break;
             }
             if read == 0 {
                 break;
@@ -740,7 +740,7 @@ mod drop_target {
         let mut out = Vec::new();
         // 1. real files
         if let Some(mut m) = unsafe { get(data, CF_HDROP, -1, TYMED_HGLOBAL) } {
-            out = unsafe { hdrop_paths(m.u.hGlobal) };
+            out = unsafe { hdrop_paths(m.u.hGlobal.0) };
             unsafe { ReleaseStgMedium(&mut m) };
             if !out.is_empty() {
                 return out;
@@ -753,7 +753,7 @@ mod drop_target {
         if descriptor != 0
             && let Some(mut m) = unsafe { get(data, descriptor, -1, TYMED_HGLOBAL) }
         {
-            let names = descriptor_names(m.u.hGlobal);
+            let names = descriptor_names(m.u.hGlobal.0);
             unsafe { ReleaseStgMedium(&mut m) };
             let contents = clipboard_format("FileContents");
             if contents != 0 {
@@ -772,7 +772,7 @@ mod drop_target {
         }
         // 3. a picture offered as a bitmap
         if let Some(mut m) = unsafe { get(data, CF_DIB, -1, TYMED_HGLOBAL) } {
-            if let Some(path) = unsafe { save_dib(m.u.hGlobal) } {
+            if let Some(path) = unsafe { save_dib(m.u.hGlobal.0) } {
                 out.push(path);
             }
             unsafe { ReleaseStgMedium(&mut m) };
