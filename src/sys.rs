@@ -885,7 +885,7 @@ mod drop_target {
     /// chose to advertise.
     unsafe fn generic(data: &IDataObject) -> Option<std::path::PathBuf> {
         use windows::Win32::System::Com::{DATADIR_GET, IEnumFORMATETC};
-        let enumerator: IEnumFORMATETC = unsafe { data.EnumFormatEtc(DATADIR_GET.0) }.ok()?;
+        let enumerator: IEnumFORMATETC = unsafe { data.EnumFormatEtc(DATADIR_GET.0 as u32) }.ok()?;
         for _ in 0..32 {
             let mut one = [FORMATETC::default()];
             let mut got = 0u32;
