@@ -488,6 +488,304 @@ pub fn claim_main_instance(show: bool) -> bool {
 /// A file's thumbnail as Explorer shows it (for a video, a frame from it): width, height and
 /// top-down BGRA pixels, at least `size` on its longer side when Windows has one that big.
 /// Call it on a thread of its own: it sets up a single-threaded COM apartment.
+/// What a drop turned out to be.
+pub enum Dropped {
+    Files(Vec<std::path::PathBuf>),
+    /// Something was dragged over the window, but it offered nothing that can be turned into
+    /// a file: the window says so rather than ignoring it.
+    Unusable(String),
+}
+
+static DROP_SINK: std::sync::Mutex<Option<std::sync::mpsc::Sender<Dropped>>> = std::sync::Mutex::new(None);
+static DROP_CTX: std::sync::Mutex<Option<egui::Context>> = std::sync::Mutex::new(None);
+static DROP_HOVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Where a finished drop goes, and what wakes the window to collect it.
+pub fn drop_sink(tx: std::sync::mpsc::Sender<Dropped>, ctx: egui::Context) {
+    *DROP_SINK.lock().unwrap() = Some(tx);
+    *DROP_CTX.lock().unwrap() = Some(ctx);
+}
+
+/// Whether something is being dragged over the window right now.
+pub fn drop_hover() -> bool {
+    DROP_HOVER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn drop_wake() {
+    if let Some(ctx) = DROP_CTX.lock().unwrap().as_ref() {
+        ctx.request_repaint();
+    }
+}
+
+fn drop_send(d: Dropped) {
+    if let Some(tx) = DROP_SINK.lock().unwrap().as_ref() {
+        let _ = tx.send(d);
+    }
+    drop_wake();
+}
+
+/// Takes over the window's drops. Windows hands a drag to one target per window, and the
+/// default one only understands a plain file path, which is why a thumbnail dragged out of a
+/// PDF reader arrived as nothing at all.
+pub fn register_drop(hwnd: *mut core::ffi::c_void) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+    use windows::Win32::System::Com::CoInitializeEx;
+    use windows::Win32::System::Ole::{IDropTarget, OleInitialize, RegisterDragDrop};
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let _ = OleInitialize(None);
+        let target: IDropTarget = drop_target::Target.into();
+        if let Err(e) = RegisterDragDrop(HWND(hwnd), Some(&target)) {
+            log::warn!("couldn't take over the window's drops: {e}");
+        }
+    }
+}
+
+/// The drop target: what Windows talks to while something is dragged over the window.
+mod drop_target {
+    use super::{Dropped, drop_send, DROP_HOVER};
+    use windows::core::{implement, Result};
+    use windows::Win32::Foundation::S_OK;
+    use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, IStream, STGMEDIUM, TYMED, TYMED_HGLOBAL, TYMED_ISTREAM};
+    use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, ReleaseStgMedium};
+    use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+    use windows::Win32::UI::Shell::DROPFILES;
+    use windows::Win32::UI::WindowsAndMessaging::RegisterClipboardFormatW;
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows_sys::Win32::UI::Shell::DragQueryFileW;
+
+    const CF_HDROP: u16 = 15;
+    const CF_DIB: u16 = 8;
+
+    #[implement(IDropTarget)]
+    pub struct Target;
+
+    impl IDropTarget_Impl for Target_Impl {
+        fn DragEnter(&self, _data: Option<&IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+            DROP_HOVER.store(true, std::sync::atomic::Ordering::Relaxed);
+            super::drop_wake();
+            unsafe { *effect = windows::Win32::System::Ole::DROPEFFECT_COPY };
+            S_OK
+        }
+
+        fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+            unsafe { *effect = windows::Win32::System::Ole::DROPEFFECT_COPY };
+            S_OK
+        }
+
+        fn DragLeave(&self) -> windows::core::HRESULT {
+            DROP_HOVER.store(false, std::sync::atomic::Ordering::Relaxed);
+            super::drop_wake();
+            S_OK
+        }
+
+        fn Drop(&self, data: Option<&IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+            DROP_HOVER.store(false, std::sync::atomic::Ordering::Relaxed);
+            unsafe { *effect = windows::Win32::System::Ole::DROPEFFECT_COPY };
+            let Some(data) = data else {
+                drop_send(Dropped::Unusable("That drag had nothing in it.".into()));
+                return S_OK;
+            };
+            let files = unsafe { extract(data) };
+            if files.is_empty() {
+                drop_send(Dropped::Unusable("That drag didn't offer a file this app can take. Save it first, then drag the saved file.".into()));
+            } else {
+                drop_send(Dropped::Files(files));
+            }
+            S_OK
+        }
+    }
+
+    fn clipboard_format(name: &str) -> u16 {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe { RegisterClipboardFormatW(windows::core::PCWSTR(wide.as_ptr())) as u16 }
+    }
+
+    unsafe fn get(data: &IDataObject, format: u16, index: i32, tymed: TYMED) -> Option<STGMEDIUM> {
+        let fe = FORMATETC { cfFormat: format, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: index, tymed: tymed.0 as u32 };
+        unsafe { data.GetData(&fe).ok() }
+    }
+
+    unsafe fn bytes(handle: *mut core::ffi::c_void) -> Option<Vec<u8>> {
+        if handle.is_null() {
+            return None;
+        }
+        unsafe {
+            let p = GlobalLock(handle);
+            if p.is_null() {
+                return None;
+            }
+            let n = GlobalSize(handle);
+            let out = std::slice::from_raw_parts(p as *const u8, n).to_vec();
+            GlobalUnlock(handle);
+            Some(out)
+        }
+    }
+
+    /// The paths in a plain file list (Explorer, and anything that hands over real files).
+    unsafe fn hdrop_paths(handle: *mut core::ffi::c_void) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        let hdrop = handle as isize;
+        let n = unsafe { DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0) };
+        for i in 0..n {
+            let len = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) } as usize;
+            let mut buf = vec![0u16; len + 1];
+            let got = unsafe { DragQueryFileW(hdrop, i, buf.as_mut_ptr(), buf.len() as u32) } as usize;
+            if got > 0 {
+                out.push(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..got])));
+            }
+        }
+        out
+    }
+
+    /// The file names in a "file group descriptor": one entry per dragged item, each 592 bytes
+    /// with its name at byte 72.
+    fn descriptor_names(handle: *mut core::ffi::c_void) -> Vec<String> {
+        let Some(b) = (unsafe { bytes(handle) }) else { return vec![] };
+        if b.len() < 4 {
+            return vec![];
+        }
+        let count = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
+        let mut out = Vec::new();
+        for i in 0..count {
+            let at = 4 + i * 592;
+            if at + 72 + 520 > b.len() {
+                break;
+            }
+            let name: Vec<u16> = b[at + 72..at + 72 + 520].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+            let name = String::from_utf16_lossy(&name);
+            out.push(if name.is_empty() { format!("Dropped file {}", i + 1) } else { name });
+        }
+        out
+    }
+
+    /// A file name from the source program, made safe to write here.
+    fn safe_name(name: &str) -> String {
+        let base = name.rsplit(['\\', '/']).next().unwrap_or(name);
+        let cleaned: String = base.chars().map(|c| if matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c }).collect();
+        let cleaned = cleaned.trim().trim_matches('.').to_string();
+        if cleaned.is_empty() { "Dropped file".into() } else { cleaned }
+    }
+
+    fn unique_path(name: &str) -> std::path::PathBuf {
+        let dir = crate::media::paste_dir();
+        let mut path = dir.join(safe_name(name));
+        let mut n = 2;
+        while path.exists() {
+            let base = safe_name(name);
+            let (stem, ext) = match base.rsplit_once('.') {
+                Some((s, e)) => (s.to_string(), format!(".{e}")),
+                None => (base.clone(), String::new()),
+            };
+            path = dir.join(format!("{stem} ({n}){ext}"));
+            n += 1;
+        }
+        path
+    }
+
+    /// Pulls the contents behind a file descriptor entry into a file of our own.
+    unsafe fn save_stream(stream: Option<&IStream>, name: &str) -> Option<std::path::PathBuf> {
+        let stream = stream?;
+        let path = unique_path(name);
+        let mut file = std::fs::File::create(&path).ok()?;
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let mut read = 0u32;
+            match unsafe { stream.Read(buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len() as u32, Some(&mut read)) } {
+                Ok(()) => {}
+                Err(_) => break,
+            }
+            if read == 0 {
+                break;
+            }
+            use std::io::Write;
+            file.write_all(&buf[..read as usize]).ok()?;
+        }
+        Some(path)
+    }
+
+    /// A bitmap offered as a device-independent bitmap, written as a .bmp.
+    unsafe fn save_dib(handle: *mut core::ffi::c_void) -> Option<std::path::PathBuf> {
+        let dib = unsafe { bytes(handle) }?;
+        if dib.len() < 40 {
+            return None;
+        }
+        let header = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]) as usize;
+        let bits = u16::from_le_bytes([dib[14], dib[15]]);
+        let compression = u32::from_le_bytes([dib[16], dib[17], dib[18], dib[19]]);
+        let colours = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]) as usize;
+        let mut offset = 14 + header;
+        if bits <= 8 {
+            let n = if colours != 0 { colours } else { 1usize << bits };
+            offset += n * 4;
+        }
+        if compression == 3 || compression == 6 {
+            offset += 12;
+        }
+        if offset > 14 + dib.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(14 + dib.len());
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&((14 + dib.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(offset as u32).to_le_bytes());
+        out.extend_from_slice(&dib);
+        let path = unique_path("Dropped picture.bmp");
+        std::fs::write(&path, &out).ok()?;
+        Some(path)
+    }
+
+    unsafe fn extract(data: &IDataObject) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        // 1. real files
+        if let Some(mut m) = unsafe { get(data, CF_HDROP, -1, TYMED_HGLOBAL) } {
+            out = unsafe { hdrop_paths(m.u.hGlobal) };
+            unsafe { ReleaseStgMedium(&mut m) };
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        // 2. a virtual file: a name, and its contents as a stream (PDF readers, browsers,
+        //    mail programs and anything else that shows a thumbnail of something it hasn't
+        //    saved anywhere)
+        let descriptor = clipboard_format("FileGroupDescriptorW");
+        if descriptor != 0
+            && let Some(mut m) = unsafe { get(data, descriptor, -1, TYMED_HGLOBAL) }
+        {
+            let names = descriptor_names(m.u.hGlobal);
+            unsafe { ReleaseStgMedium(&mut m) };
+            let contents = clipboard_format("FileContents");
+            if contents != 0 {
+                for (i, name) in names.iter().enumerate() {
+                    if let Some(mut s) = unsafe { get(data, contents, i as i32, TYMED_ISTREAM) } {
+                        if let Some(path) = unsafe { save_stream(s.u.pstm.as_ref(), name) } {
+                            out.push(path);
+                        }
+                        unsafe { ReleaseStgMedium(&mut s) };
+                    }
+                }
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        // 3. a picture offered as a bitmap
+        if let Some(mut m) = unsafe { get(data, CF_DIB, -1, TYMED_HGLOBAL) } {
+            if let Some(path) = unsafe { save_dib(m.u.hGlobal) } {
+                out.push(path);
+            }
+            unsafe { ReleaseStgMedium(&mut m) };
+        }
+        out
+    }
+
+    // DROPFILES is what a file list is made of; kept so the format is documented here.
+    #[allow(dead_code)]
+    fn _dropfiles_shape(_d: DROPFILES) {}
+}
+
 /// Hands a file to Windows as a real drag, so it can be dropped on the desktop, into a
 /// folder, or on another program (which gets it as a normal file). The drag runs on its own
 /// thread because it blocks until the drop finishes.

@@ -273,6 +273,8 @@ pub struct App {
     offline_since: Option<Instant>,
     /// A dial-again is already waiting to fire.
     reconnect_pending: bool,
+    /// Files finished dropping on the window, from any program.
+    drops: std::sync::mpsc::Receiver<crate::sys::Dropped>,
     open: Option<String>,
     search: String,
     /// Window title (with the unread count) last set.
@@ -1184,6 +1186,9 @@ impl App {
         }
         let c3 = ctx.clone();
         let _ = crate::sys::TOAST_WAKE.set(Box::new(move || c3.request_repaint()));
+        // drops from any program land here: the window hands them over itself
+        let (drop_tx, drops) = std::sync::mpsc::channel();
+        crate::sys::drop_sink(drop_tx, ctx.clone());
         if demo_toast {
             crate::sys::notify("Dana Levi", "Are we still on for tonight?", "972501111111@s.whatsapp.net", false);
         }
@@ -1249,6 +1254,7 @@ impl App {
             syncing: None,
             offline_since: (!demo).then(Instant::now),
             reconnect_pending: false,
+            drops,
             open,
             search: if demo { std::env::args().skip_while(|a| a != "--search").nth(1).unwrap_or_default() } else { String::new() },
             title: crate::sys::TITLE.to_string(),
@@ -9279,7 +9285,7 @@ impl App {
     fn attach_ui(&mut self, ctx: &egui::Context) {
         let pal = self.pal;
         let screen = ctx.content_rect();
-        if self.open.is_some() && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        if self.open.is_some() && (ctx.input(|i| !i.raw.hovered_files.is_empty()) || crate::sys::drop_hover()) {
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("drop-hint")));
             p.rect_filled(screen, 0.0, Color32::from_black_alpha(170));
             p.text(screen.center(), Align2::CENTER_CENTER, format!("{}   Drop to send", icon::ADD), bold(22.0), Color32::WHITE);
@@ -11768,6 +11774,16 @@ impl crate::backend::App for App {
             let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect();
             (text, img, dropped)
         });
+        // drops arrive through the window's own target (sys::register_drop), which is what
+        // lets a drag from a PDF reader or a browser in at all: what it hands over is a name
+        // and a stream, not a path
+        let mut dropped = dropped;
+        while let Ok(d) = self.drops.try_recv() {
+            match d {
+                crate::sys::Dropped::Files(f) => dropped.extend(f),
+                crate::sys::Dropped::Unusable(why) => self.notice(why),
+            }
+        }
         // a file dropped on the window goes straight to the open chat, as on the phone's
         // desktop app; a folder is not something WhatsApp can send, so it says so
         if !dropped.is_empty() {

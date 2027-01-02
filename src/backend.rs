@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::raw_window_handle::HasWindowHandle;
 use winit::window::{Window, WindowId};
 
 pub trait App {
@@ -231,6 +232,13 @@ impl<A: App, F: FnOnce(&egui::Context) -> A> ApplicationHandler<UserEvent> for R
                 return;
             }
         };
+        // the window's drops are handled here rather than by the toolkit: a drag out of a PDF
+        // reader or a browser offers a name and a stream, which the default target ignores
+        if let Ok(handle) = window.window_handle()
+            && let winit::raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw()
+        {
+            crate::sys::register_drop(w.hwnd.get() as *mut core::ffi::c_void);
+        }
         let context = softbuffer::Context::new(window.clone()).expect("softbuffer context");
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("softbuffer surface");
         let state = egui_winit::State::new(
