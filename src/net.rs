@@ -76,6 +76,8 @@ pub enum Net {
     Favorites(Vec<String>),
     Connected,
     Disconnected,
+    /// Time to dial again, after a connection dropped.
+    Reconnect,
     LoggedOut(String),
     Me { pn: String, lid: String, name: String },
     /// New or changed messages (chat id as received, may be a LID).
@@ -241,6 +243,10 @@ pub struct HistChat {
 pub struct Conn {
     rt: tokio::runtime::Runtime,
     client: Arc<Mutex<Option<Arc<Client>>>>,
+    /// Whether the session task is still running. When it ends, the client it leaves
+    /// behind is dead: every send and every upload through it fails at once with
+    /// "client is not connected". Nothing is sent through a dead one.
+    up: Arc<AtomicBool>,
     tx: Sender<Net>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Your contacts, for posting a status (who may see it is narrowed by your status
@@ -362,7 +368,7 @@ impl Conn {
             .enable_all()
             .build()
             .expect("tokio runtime");
-        let conn = Conn { rt, client: Arc::new(Mutex::new(None)), tx, wake, status_contacts: Arc::default() };
+        let conn = Conn { rt, client: Arc::new(Mutex::new(None)), up: Arc::new(AtomicBool::new(false)), tx, wake, status_contacts: Arc::default() };
         conn.connect();
         conn
     }
@@ -371,6 +377,7 @@ impl Conn {
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let slot = self.client.clone();
+        let up = self.up.clone();
         self.rt.spawn(async move {
             let emit = {
                 let tx = tx.clone();
@@ -405,12 +412,21 @@ impl Conn {
                 }
             };
             *slot.lock().unwrap() = Some(bot.client());
-            let _ = bot.run().await;
+            up.store(true, Ordering::Release);
+            let reason = bot.run().await;
+            // the session task has ended, so the client it left behind can't send anything:
+            // drop it rather than hand it out to every later send
+            up.store(false, Ordering::Release);
+            *slot.lock().unwrap() = None;
+            log::warn!("the session ended ({}); the connection will be dialled again", format!("{reason:?}"));
             emit(Net::Disconnected);
         });
     }
 
     fn client(&self) -> Option<Arc<Client>> {
+        if !self.up.load(Ordering::Acquire) {
+            return None;
+        }
         self.client.lock().unwrap().clone()
     }
 
@@ -1561,7 +1577,7 @@ impl Conn {
     }
 
     pub fn shutdown(self) {
-        if let Some(c) = self.client() {
+        if let Some(c) = self.client.lock().unwrap().clone() {
             self.rt.block_on(async move {
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(2), c.shutdown()).await;
             });

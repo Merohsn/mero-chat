@@ -268,6 +268,8 @@ pub struct App {
     /// When the connection dropped (the banner waits a few seconds, so quick reconnects
     /// don't make the list jump).
     offline_since: Option<Instant>,
+    /// A dial-again is already waiting to fire.
+    reconnect_pending: bool,
     open: Option<String>,
     search: String,
     /// Window title (with the unread count) last set.
@@ -1243,6 +1245,7 @@ impl App {
             connected: demo,
             syncing: None,
             offline_since: (!demo).then(Instant::now),
+            reconnect_pending: false,
             open,
             search: if demo { std::env::args().skip_while(|a| a != "--search").nth(1).unwrap_or_default() } else { String::new() },
             title: crate::sys::TITLE.to_string(),
@@ -1698,6 +1701,15 @@ impl App {
             Net::Disconnected => {
                 self.connected = false;
                 self.offline_since.get_or_insert_with(Instant::now);
+                // the session task ended: dial again instead of keeping a client that can't
+                // send anything (which is what made every upload say "client is not connected")
+                self.schedule_reconnect();
+            }
+            Net::Reconnect => {
+                self.reconnect_pending = false;
+                if !self.demo && !self.connected && matches!(self.phase, Phase::Ready | Phase::Starting) {
+                    self.reconnect();
+                }
             }
             Net::LoggedOut(why) => {
                 self.connected = false;
@@ -2464,6 +2476,30 @@ impl App {
             }
         }
         self.store.dirty = true;
+    }
+
+    /// Dials again after a dropped connection, keeping the store and the session.
+    fn reconnect(&mut self) {
+        if let Some(c) = self.conn.take() {
+            c.shutdown();
+        }
+        self.connected = false;
+        self.conn = Some(Conn::start(self.tx.clone(), self.wake.clone()));
+    }
+
+    /// Waits a few seconds, then asks for a new connection. One at a time.
+    fn schedule_reconnect(&mut self) {
+        if self.demo || self.reconnect_pending {
+            return;
+        }
+        self.reconnect_pending = true;
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let _ = tx.send(Net::Reconnect);
+            wake();
+        });
     }
 
     fn restart_fresh(&mut self) {
