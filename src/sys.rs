@@ -500,19 +500,20 @@ pub fn drag_out(path: std::path::PathBuf) {
 }
 
 mod drag {
-    use windows::core::{implement, HSTRING, Result};
-    use windows::Win32::Foundation::{BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
+    use windows::core::{implement, BOOL, HSTRING, Result};
+    use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
     use windows::Win32::System::Com::{CoTaskMemFree, IDataObject, COINIT_APARTMENTTHREADED, CoInitializeEx};
-    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY};
+    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, MODIFIERKEYS_FLAGS, OleInitialize, DROPEFFECT, DROPEFFECT_COPY};
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
-    use windows::Win32::UI::Shell::{ITEMIDLIST, SHCreateDataObject, SHParseDisplayName};
+    use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+    use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
 
     /// The drag source Windows asks while the mouse is down: keep going, drop, or cancel.
     #[implement(IDropSource)]
     struct Source;
 
     impl IDropSource_Impl for Source_Impl {
-        fn QueryContinueDrag(&self, fescapepressed: BOOL) -> windows::core::HRESULT {
+        fn QueryContinueDrag(&self, fescapepressed: BOOL, _keys: MODIFIERKEYS_FLAGS) -> windows::core::HRESULT {
             if fescapepressed.as_bool() {
                 return DRAGDROP_S_CANCEL;
             }
