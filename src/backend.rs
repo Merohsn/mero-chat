@@ -114,6 +114,14 @@ impl<A: App, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
             g.window.set_visible(true); // keeps winit's idea of the window in step
             g.window.request_redraw();
         }
+        // showing the window can hand its drops back to the toolkit, so take them again
+        if g.window.is_visible() == Some(true) && !crate::sys::drop_ready() {
+            if let Ok(handle) = g.window.window_handle()
+                && let winit::raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw()
+            {
+                crate::sys::register_drop(w.hwnd.get() as *mut core::ffi::c_void);
+            }
+        }
     }
 
     /// Takes the tray icon's Open / Quit.
