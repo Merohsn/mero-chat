@@ -1699,10 +1699,15 @@ impl App {
                 self.retry_failed(ctx);
             }
             Net::Disconnected => {
+                // the socket dropped; the library is already dialling again by itself
                 self.connected = false;
                 self.offline_since.get_or_insert_with(Instant::now);
-                // the session task ended: dial again instead of keeping a client that can't
-                // send anything (which is what made every upload say "client is not connected")
+            }
+            Net::SessionEnded => {
+                // the session task is over, so the client it left behind is dead: nothing
+                // sent through it can work (every upload says "client is not connected")
+                self.connected = false;
+                self.offline_since.get_or_insert_with(Instant::now);
                 self.schedule_reconnect();
             }
             Net::Reconnect => {

@@ -78,6 +78,8 @@ pub enum Net {
     Disconnected,
     /// Time to dial again, after a connection dropped.
     Reconnect,
+    /// The session task itself ended: the client it left behind can't send anything.
+    SessionEnded,
     LoggedOut(String),
     Me { pn: String, lid: String, name: String },
     /// New or changed messages (chat id as received, may be a LID).
@@ -419,7 +421,7 @@ impl Conn {
             up.store(false, Ordering::Release);
             *slot.lock().unwrap() = None;
             log::warn!("the session ended ({}); the connection will be dialled again", format!("{reason:?}"));
-            emit(Net::Disconnected);
+            emit(Net::SessionEnded);
         });
     }
 
