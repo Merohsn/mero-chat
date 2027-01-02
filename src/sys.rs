@@ -533,9 +533,9 @@ pub fn register_drop(hwnd: *mut core::ffi::c_void) {
     use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
     use windows::Win32::System::Com::CoInitializeEx;
     use windows::Win32::System::Ole::{IDropTarget, OleInitialize, RegisterDragDrop};
-    static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    static LAST_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
     let h = hwnd as isize;
-    let same = HWND.swap(h, std::sync::atomic::Ordering::SeqCst) == h;
+    let same = LAST_HWND.swap(h, std::sync::atomic::Ordering::SeqCst) == h;
     let was = DROP_READY.load(std::sync::atomic::Ordering::Acquire);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -885,11 +885,11 @@ mod drop_target {
     /// chose to advertise.
     unsafe fn generic(data: &IDataObject) -> Option<std::path::PathBuf> {
         use windows::Win32::System::Com::{DATADIR_GET, IEnumFORMATETC};
-        let enumerator: IEnumFORMATETC = unsafe { data.EnumFormatEtc(DATADIR_GET) }.ok()?;
+        let enumerator: IEnumFORMATETC = unsafe { data.EnumFormatEtc(DATADIR_GET.0) }.ok()?;
         for _ in 0..32 {
             let mut one = [FORMATETC::default()];
             let mut got = 0u32;
-            if unsafe { enumerator.Next(&mut one, &mut got) }.is_err() || got == 0 {
+            if unsafe { enumerator.Next(&mut one, Some(&mut got)) }.is_err() || got == 0 {
                 break;
             }
             let fe = one[0];
