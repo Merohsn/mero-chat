@@ -503,8 +503,8 @@ mod drag {
     use windows::core::{implement, BOOL, HSTRING, Result};
     use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
     use windows::Win32::System::Com::{CoTaskMemFree, IDataObject, COINIT_APARTMENTTHREADED, CoInitializeEx};
-    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, MODIFIERKEYS_FLAGS, OleInitialize, DROPEFFECT, DROPEFFECT_COPY};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MODIFIERKEYS_FLAGS, VK_LBUTTON};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
 
@@ -537,8 +537,8 @@ mod drag {
             SHParseDisplayName(&name, None, &mut pidl, 0, None)?;
             // the shell builds the data object itself: a file list (CF_HDROP) plus the
             // formats Explorer and other programs ask for
-            let list: *const *const ITEMIDLIST = &pidl as *const *mut ITEMIDLIST as *const *const ITEMIDLIST;
-            let data: IDataObject = SHCreateDataObject(None, 1, Some(list), None)?;
+            let list: [*const ITEMIDLIST; 1] = [pidl as *const ITEMIDLIST];
+            let data: IDataObject = SHCreateDataObject(None, Some(&list), None)?;
             let source: IDropSource = Source.into();
             let mut effect = DROPEFFECT_COPY;
             let _ = DoDragDrop(Some(&data), Some(&source), DROPEFFECT_COPY, &mut effect);
@@ -759,7 +759,8 @@ fn tray_icon_data(hwnd: windows_sys::Win32::Foundation::HWND) -> windows_sys::Wi
 /// The display's scaling as a percentage (100, 125, 150, 200). The notification-area icon is
 /// drawn at the size the notification area actually uses for it.
 static TRAY_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
-const WM_TRAY_SCALE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 2;
+// its own number: it was WM_APP+2, the same as WM_QUIET, so a scaling change never redrew it
+const WM_TRAY_SCALE: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 3;
 
 /// Tells the notification area the display's scaling, redrawing the icon when it changes.
 pub fn tray_scale(percent: u32) {
