@@ -535,9 +535,8 @@ pub fn register_drop(hwnd: *mut core::ffi::c_void) {
     use windows::Win32::System::Ole::{IDropTarget, OleInitialize, RegisterDragDrop};
     static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
     let h = hwnd as isize;
-    if HWND.swap(h, std::sync::atomic::Ordering::SeqCst) == h && DROP_READY.load(std::sync::atomic::Ordering::Acquire) {
-        return; // already this window's drop target
-    }
+    let same = HWND.swap(h, std::sync::atomic::Ordering::SeqCst) == h;
+    let was = DROP_READY.load(std::sync::atomic::Ordering::Acquire);
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = OleInitialize(None);
@@ -545,7 +544,9 @@ pub fn register_drop(hwnd: *mut core::ffi::c_void) {
         match RegisterDragDrop(HWND_(hwnd), Some(&target)) {
             Ok(()) => {
                 DROP_READY.store(true, std::sync::atomic::Ordering::Release);
-                log::info!("drops: this window now takes its own, at {:x}", h);
+                if !was || !same {
+                    log::info!("drops: this window now takes its own, at {h:x}");
+                }
             }
             Err(e) => {
                 DROP_READY.store(false, std::sync::atomic::Ordering::Release);
@@ -823,6 +824,62 @@ mod drop_target {
         }
     }
 
+    /// A picture offered only as a bitmap handle (no DIB): read its pixels out and write a
+    /// .bmp, which is what a reader offers when it renders the page itself.
+    unsafe fn save_hbitmap(handle: *mut core::ffi::c_void) -> Option<std::path::PathBuf> {
+        use windows_sys::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, GetDC, GetDIBits, GetObjectW, ReleaseDC};
+        if handle.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut bm: BITMAP = std::mem::zeroed();
+            if GetObjectW(handle as _, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut core::ffi::c_void) == 0 {
+                return None;
+            }
+            let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+            if w <= 0 || h <= 0 {
+                return None;
+            }
+            let dc = GetDC(std::ptr::null_mut());
+            let mut bi: BITMAPINFO = std::mem::zeroed();
+            bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 24;
+            bi.bmiHeader.biCompression = BI_RGB;
+            let stride = (w * 3 + 3) & !3;
+            let mut pixels = vec![0u8; (stride * h) as usize];
+            let got = GetDIBits(dc, handle as _, 0, h as u32, pixels.as_mut_ptr() as *mut core::ffi::c_void, &mut bi, DIB_RGB_COLORS);
+            ReleaseDC(std::ptr::null_mut(), dc);
+            if got == 0 {
+                return None;
+            }
+            let header = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            let offset = 14 + header;
+            let mut out = Vec::with_capacity(offset as usize + pixels.len());
+            out.extend_from_slice(b"BM");
+            out.extend_from_slice(&((offset as usize + pixels.len()) as u32).to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&offset.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biSize.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biWidth.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biHeight.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biPlanes.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biBitCount.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biCompression.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biSizeImage.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biXPelsPerMeter.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biYPelsPerMeter.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biClrUsed.to_le_bytes());
+            out.extend_from_slice(&bi.bmiHeader.biClrImportant.to_le_bytes());
+            out.extend_from_slice(&pixels);
+            let path = unique_path("Dropped page.bmp");
+            std::fs::write(&path, &out).ok()?;
+            Some(path)
+        }
+    }
+
     /// Anything else the source is willing to hand over as a blob: taken by what the bytes
     /// turn out to be, so a page dragged out of a reader arrives whichever format that reader
     /// chose to advertise.
@@ -891,6 +948,16 @@ mod drop_target {
         // 3. a picture offered as a bitmap
         if let Some(mut m) = unsafe { get(data, CF_DIB, -1, TYMED_HGLOBAL) } {
             if let Some(path) = unsafe { save_dib(m.u.hGlobal.0) } {
+                out.push(path);
+            }
+            unsafe { ReleaseStgMedium(&mut m) };
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        // 3b. a picture offered only as a bitmap handle
+        if let Some(mut m) = unsafe { get(data, 2, -1, TYMED_GDI) } {
+            if let Some(path) = unsafe { save_hbitmap(m.u.hBitmap.0 as *mut core::ffi::c_void) } {
                 out.push(path);
             }
             unsafe { ReleaseStgMedium(&mut m) };

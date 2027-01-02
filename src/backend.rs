@@ -40,6 +40,7 @@ struct Runner<A: App, F: FnOnce(&egui::Context) -> A> {
     gfx: Option<Gfx>,
     textures: Textures,
     next_repaint: Option<Instant>,
+    frames: u64,
     clear_color: u32,
     /// The window is hidden (running in the background): frames still run, so messages are
     /// handled and notifications shown, but nothing is drawn.
@@ -56,6 +57,15 @@ pub static KEEP_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 
 /// Started by Windows at sign-in with no window: the tray icon is how it is reached.
 pub static STARTED_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Makes this window the one that takes its own drops (see sys::register_drop).
+fn take_drops(window: &Window) {
+    if let Ok(handle) = window.window_handle()
+        && let winit::raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw()
+    {
+        crate::sys::register_drop(w.hwnd.get() as *mut core::ffi::c_void);
+    }
+}
 
 /// How often frames run while hidden and something asks for constant repaints (animations).
 const HIDDEN_TICK: Duration = Duration::from_millis(500);
@@ -85,6 +95,7 @@ pub fn run<A: App, F: FnOnce(&egui::Context) -> A>(builder: ViewportBuilder, hid
         gfx: None,
         textures: Textures::default(),
         next_repaint: None,
+        frames: 0,
         clear_color: 0,
         hidden,
     };
@@ -114,13 +125,9 @@ impl<A: App, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
             g.window.set_visible(true); // keeps winit's idea of the window in step
             g.window.request_redraw();
         }
-        // showing the window can hand its drops back to the toolkit, so take them again
-        if g.window.is_visible() == Some(true) && !crate::sys::drop_ready() {
-            if let Ok(handle) = g.window.window_handle()
-                && let winit::raw_window_handle::RawWindowHandle::Win32(w) = handle.as_raw()
-            {
-                crate::sys::register_drop(w.hwnd.get() as *mut core::ffi::c_void);
-            }
+        // showing the window hands its drops back to the toolkit, so take them again
+        if g.window.is_visible() == Some(true) {
+            take_drops(&g.window);
         }
     }
 
@@ -153,6 +160,13 @@ impl<A: App, F: FnOnce(&egui::Context) -> A> Runner<A, F> {
     fn paint(&mut self) {
         let (Some(gfx), Some(app)) = (self.gfx.as_mut(), self.app.as_mut()) else { return };
         let window = gfx.window.clone();
+        // the toolkit registers its own drop target when the window is created and again when
+        // it is shown; ours has to be the one left standing, so it is re-taken as the window
+        // settles (and occasionally after, in case something else takes it back)
+        self.frames += 1;
+        if self.frames < 40 || self.frames % 600 == 0 {
+            take_drops(&window);
+        }
         egui_winit::update_viewport_info(&mut gfx.info, &self.ctx, &window, false);
         let mut raw = gfx.state.take_egui_input(&window);
         raw.viewports.insert(ViewportId::ROOT, gfx.info.clone());
