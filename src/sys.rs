@@ -545,8 +545,7 @@ pub fn register_drop(hwnd: *mut core::ffi::c_void) {
 /// The drop target: what Windows talks to while something is dragged over the window.
 mod drop_target {
     use super::{Dropped, drop_send, DROP_HOVER};
-    use windows::core::{implement, Result};
-    use windows::Win32::Foundation::S_OK;
+    use windows::core::{implement, Ref, Result};
     use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, IDataObject, IStream, STGMEDIUM, TYMED, TYMED_HGLOBAL, TYMED_ISTREAM};
     use windows::Win32::System::Ole::{IDropTarget, IDropTarget_Impl, ReleaseStgMedium};
     use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
@@ -562,30 +561,30 @@ mod drop_target {
     pub struct Target;
 
     impl IDropTarget_Impl for Target_Impl {
-        fn DragEnter(&self, _data: Option<&IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+        fn DragEnter(&self, _data: Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> Result<()> {
             DROP_HOVER.store(true, std::sync::atomic::Ordering::Relaxed);
             super::drop_wake();
             unsafe { *effect = windows::Win32::System::Ole::DROPEFFECT_COPY };
-            S_OK
+            Ok(())
         }
 
-        fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+        fn DragOver(&self, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> Result<()> {
             unsafe { *effect = windows::Win32::System::Ole::DROPEFFECT_COPY };
-            S_OK
+            Ok(())
         }
 
-        fn DragLeave(&self) -> windows::core::HRESULT {
+        fn DragLeave(&self) -> Result<()> {
             DROP_HOVER.store(false, std::sync::atomic::Ordering::Relaxed);
             super::drop_wake();
-            S_OK
+            Ok(())
         }
 
-        fn Drop(&self, data: Option<&IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> windows::core::HRESULT {
+        fn Drop(&self, data: Ref<'_, IDataObject>, _keys: MODIFIERKEYS_FLAGS, _pt: &windows::Win32::Foundation::POINTL, effect: *mut windows::Win32::System::Ole::DROPEFFECT) -> Result<()> {
             DROP_HOVER.store(false, std::sync::atomic::Ordering::Relaxed);
             unsafe { *effect = windows::Win32::System::Ole::DROPEFFECT_COPY };
-            let Some(data) = data else {
+            let Ok(data) = data.ok() else {
                 drop_send(Dropped::Unusable("That drag had nothing in it.".into()));
-                return S_OK;
+                return Ok(());
             };
             let files = unsafe { extract(data) };
             if files.is_empty() {
@@ -593,7 +592,7 @@ mod drop_target {
             } else {
                 drop_send(Dropped::Files(files));
             }
-            S_OK
+            Ok(())
         }
     }
 
@@ -626,7 +625,7 @@ mod drop_target {
     /// The paths in a plain file list (Explorer, and anything that hands over real files).
     unsafe fn hdrop_paths(handle: *mut core::ffi::c_void) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
-        let hdrop = handle as isize;
+        let hdrop = handle;
         let n = unsafe { DragQueryFileW(hdrop, u32::MAX, std::ptr::null_mut(), 0) };
         for i in 0..n {
             let len = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) } as usize;
