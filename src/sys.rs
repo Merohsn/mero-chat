@@ -504,9 +504,9 @@ mod drag {
     use windows::Win32::Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
     use windows::Win32::System::Com::{CoTaskMemFree, IDataObject, COINIT_APARTMENTTHREADED, CoInitializeEx};
     use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY};
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MODIFIERKEYS_FLAGS, VK_LBUTTON};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-    use windows::Win32::UI::Shell::{SHCreateDataObject, SHParseDisplayName};
+    use windows::Win32::UI::Shell::{MODIFIERKEYS_FLAGS, SHCreateDataObject, SHParseDisplayName};
 
     /// The drag source Windows asks while the mouse is down: keep going, drop, or cancel.
     #[implement(IDropSource)]
