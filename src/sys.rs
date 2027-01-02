@@ -488,6 +488,65 @@ pub fn claim_main_instance(show: bool) -> bool {
 /// A file's thumbnail as Explorer shows it (for a video, a frame from it): width, height and
 /// top-down BGRA pixels, at least `size` on its longer side when Windows has one that big.
 /// Call it on a thread of its own: it sets up a single-threaded COM apartment.
+/// Hands a file to Windows as a real drag, so it can be dropped on the desktop, into a
+/// folder, or on another program (which gets it as a normal file). The drag runs on its own
+/// thread because it blocks until the drop finishes.
+pub fn drag_out(path: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        if let Err(e) = drag::file_drag(&path) {
+            log::warn!("drag out failed: {e}");
+        }
+    });
+}
+
+mod drag {
+    use windows::core::{implement, HSTRING, Result};
+    use windows::Win32::Foundation::{BOOL, DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, S_OK};
+    use windows::Win32::System::Com::{CoTaskMemFree, IDataObject, COINIT_APARTMENTTHREADED, CoInitializeEx};
+    use windows::Win32::System::Ole::{DoDragDrop, IDropSource, IDropSource_Impl, OleInitialize, DROPEFFECT, DROPEFFECT_COPY};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::Shell::{ITEMIDLIST, SHCreateDataObject, SHParseDisplayName};
+
+    /// The drag source Windows asks while the mouse is down: keep going, drop, or cancel.
+    #[implement(IDropSource)]
+    struct Source;
+
+    impl IDropSource_Impl for Source_Impl {
+        fn QueryContinueDrag(&self, fescapepressed: BOOL) -> windows::core::HRESULT {
+            if fescapepressed.as_bool() {
+                return DRAGDROP_S_CANCEL;
+            }
+            // still holding the left button? otherwise the drop has happened
+            let down = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } as u16 & 0x8000 != 0;
+            if down { S_OK } else { DRAGDROP_S_DROP }
+        }
+
+        fn GiveFeedback(&self, _effect: DROPEFFECT) -> windows::core::HRESULT {
+            DRAGDROP_S_USEDEFAULTCURSORS
+        }
+    }
+
+    pub fn file_drag(path: &std::path::Path) -> Result<()> {
+        unsafe {
+            // drag and drop lives in an OLE apartment; harmless if this thread already has one
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _ = OleInitialize(None);
+            let name = HSTRING::from(path.as_os_str());
+            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(&name, None, &mut pidl, 0, None)?;
+            // the shell builds the data object itself: a file list (CF_HDROP) plus the
+            // formats Explorer and other programs ask for
+            let list: *const *const ITEMIDLIST = &pidl as *const *mut ITEMIDLIST as *const *const ITEMIDLIST;
+            let data: IDataObject = SHCreateDataObject(None, 1, Some(list), None)?;
+            let source: IDropSource = Source.into();
+            let mut effect = DROPEFFECT_COPY;
+            let _ = DoDragDrop(Some(&data), Some(&source), DROPEFFECT_COPY, &mut effect);
+            CoTaskMemFree(Some(pidl as *const core::ffi::c_void));
+            Ok(())
+        }
+    }
+}
+
 pub fn shell_thumbnail(path: &std::path::Path, size: i32) -> Option<(u32, u32, Vec<u8>)> {
     use windows::Win32::Foundation::SIZE;
     use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetObjectW, HGDIOBJ};

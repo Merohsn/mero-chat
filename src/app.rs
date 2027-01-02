@@ -166,6 +166,9 @@ enum Action {
     Open(String),
     /// Send again a message of yours that failed (chat, id).
     Retry(String, String),
+    /// Hand an attachment to Windows as a drag, so it can be dropped on the desktop or a
+    /// folder (chat, id).
+    DragOut(String, String),
     Reply(String, String),
     React(String, String, String),
     /// Who got and read a message of yours, and when (chat, id).
@@ -3049,6 +3052,26 @@ impl App {
                 self.store.dirty = true;
                 if let (Some(conn), Some(act)) = (&self.conn, act) {
                     conn.chat_act(c, act);
+                }
+            }
+            Action::DragOut(c, id) => {
+                let Some(ch) = self.store.chats.get(&c) else { return };
+                let Some(m) = ch.find(&id).map(|i| ch.messages[i].clone()) else { return };
+                let Some(md) = m.media.clone() else { return };
+                let key = format!("{c}/{id}");
+                let local = md.local.clone().filter(|p| p.exists()).or_else(|| Some(media::cache_file(&key, &md.file_name, m.kind)).filter(|p| p.exists()));
+                match local {
+                    // a drag has to hand Windows a real file at the moment it starts
+                    Some(path) => crate::sys::drag_out(path),
+                    None => {
+                        let conn = self.conn.as_ref();
+                        if let (Some(conn), false) = (conn, md.proto.is_empty()) {
+                            conn.download(c.clone(), id.clone(), md.proto.clone(), md.file_name.clone(), false);
+                            self.notice("Getting the file ready - drag it out again in a moment.");
+                        } else {
+                            self.notice("This file isn't on this PC yet.");
+                        }
+                    }
                 }
             }
             Action::Download(c, id, to_viewer) => {
@@ -8169,9 +8192,13 @@ impl App {
                         p.text(mr.left_bottom() + vec2(8.0, -8.0), Align2::LEFT_BOTTOM, t, font(11.5), Color32::WHITE);
                     }
                 }
-                let mresp = ui.interact(mr, Id::new(("media", chat, &m.id)), Sense::click());
+                let mresp = ui.interact(mr, Id::new(("media", chat, &m.id)), Sense::click_and_drag());
                 if mresp.clicked() {
                     actions.push(Action::View(chat.to_string(), m.id.clone()));
+                }
+                // dragging it out saves the file wherever it is dropped
+                if mresp.drag_started() {
+                    actions.push(Action::DragOut(chat.to_string(), m.id.clone()));
                 }
                 mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
             } else if matches!(m.kind, Kind::Voice | Kind::Audio) || (m.kind == Kind::Document && media::is_audio_name(&md.file_name)) {
@@ -8199,7 +8226,10 @@ impl App {
                 let br = Rect::from_center_size(pos2(mr.right() - 24.0, mr.center().y), vec2(34.0, 34.0));
                 p.circle_stroke(br.center(), 16.0, Stroke::new(1.0, pal.dim));
                 p.text(br.center(), Align2::CENTER_CENTER, bic, font(14.0), pal.dim);
-                let dresp = ui.interact(mr, Id::new(("doc", chat, &m.id)), Sense::click());
+                let dresp = ui.interact(mr, Id::new(("doc", chat, &m.id)), Sense::click_and_drag());
+                if dresp.drag_started() {
+                    actions.push(Action::DragOut(chat.to_string(), m.id.clone()));
+                }
                 if dresp.clicked() && !pending {
                     // programs keep the careful path (saved, then shown in their folder);
                     // everything else opens: PDFs, text and videos in the app, the rest in
@@ -11732,13 +11762,28 @@ impl crate::backend::App for App {
         }
         // Ctrl+V of a photo or of files copied in Explorer, and files dropped on the window
         let paste_key = crate::backend::PASTE_KEY.swap(false, std::sync::atomic::Ordering::Relaxed);
+        let (text, img, dropped) = ctx.input(|i| {
+            let text = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
+            let img = i.events.iter().find_map(|e| if let egui::Event::PasteImage(im) = e { Some(im.clone()) } else { None });
+            let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect();
+            (text, img, dropped)
+        });
+        // a file dropped on the window goes straight to the open chat, as on the phone's
+        // desktop app; a folder is not something WhatsApp can send, so it says so
+        if !dropped.is_empty() {
+            let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| p.is_dir());
+            if !dirs.is_empty() {
+                self.notice(if dirs.len() == 1 { "Folders can't be sent - drop the files inside it." } else { "Folders can't be sent - drop the files inside them." });
+            }
+            if !files.is_empty() {
+                match (self.open.clone(), self.viewer.is_none()) {
+                    (Some(chat), true) => self.send_files(chat, files),
+                    (Some(_), false) => self.notice("Close the picture first, then drop the file on the chat."),
+                    (None, _) => self.notice("Open a chat first, then drop the file on it."),
+                }
+            }
+        }
         if self.open.is_some() && self.viewer.is_none() {
-            let (text, img, dropped) = ctx.input(|i| {
-                let text = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
-                let img = i.events.iter().find_map(|e| if let egui::Event::PasteImage(im) = e { Some(im.clone()) } else { None });
-                let dropped: Vec<PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect();
-                (text, img, dropped)
-            });
             if let Some(im) = img {
                 self.stage_async(move || media::stage_image(&im));
             } else if paste_key && !text {
@@ -11746,9 +11791,6 @@ impl crate::backend::App for App {
                     let files = arboard::Clipboard::new().ok()?.get().file_list().ok()?;
                     (!files.is_empty()).then(|| media::stage_files(files))
                 });
-            }
-            if !dropped.is_empty() {
-                self.stage_async(move || Some(media::stage_files(dropped)));
             }
         }
         let staged: Vec<media::Staged> = std::mem::take(&mut *self.picked.lock().unwrap());
