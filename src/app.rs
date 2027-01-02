@@ -821,6 +821,9 @@ struct Settings {
     /// Starts Mero Chat in the tray when you sign in to Windows.
     #[serde(default = "yes")]
     autostart: bool,
+    /// Marking a chat in the list by pointing at it, without clicking.
+    #[serde(default)]
+    hover_select: bool,
     /// Bumped when a version moves a default, so an older file is moved once.
     #[serde(default)]
     v: u32,
@@ -4626,7 +4629,9 @@ impl App {
         let pal = self.pal;
         let w = ui.available_width();
         let (r, resp) = ui.allocate_exact_size(vec2(w, row_h), Sense::click());
-        let selected = self.open.as_deref() == Some(id);
+        // pointing at a chat marks it, if that is switched on
+        let hovered_mark = self.settings.hover_select && ui.rect_contains_pointer(r);
+        let selected = self.open.as_deref() == Some(id) || hovered_mark;
         let inner = r.shrink2(vec2(8.0, 0.0));
         // hover and selection fade rather than snap (switching chats crossfades the two rows)
         let sel_t = ease(ui.ctx().animate_bool_with_time(Id::new(("chat-sel", id)), selected, anim_secs(0.18)));

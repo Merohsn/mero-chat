@@ -88,11 +88,11 @@ jobs:
           # The marker is what makes it portable: with it beside the exe, everything the app
           # saves goes in data\ beside it instead of %APPDATA%\MeroChat.
           Set-Content -Encoding UTF8 dist\portable\portable.txt "Mero Chat is portable: keep this file beside mero-chat.exe and everything it saves goes in the data folder here, so the whole folder can be moved or carried on a USB stick. Delete this file to use the installed location instead."
-          Compress-Archive -Path dist\portable\* -DestinationPath dist\MeroChat-0.1.16-portable.zip -Force
+          Compress-Archive -Path dist\portable\* -DestinationPath dist\MeroChat-0.1.17-portable.zip -Force
           # Deflate leaves the zip at ~23 MB; 7-Zip's LZMA2 gets the same folder under 20 MB,
           # which is the size a chat can carry.
-          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=9 -bd dist\MeroChat-0.1.16-portable.7z ".\dist\portable\*" | Out-Null
-          if (-not (Test-Path dist\MeroChat-0.1.16-portable.7z)) { throw "7z was not produced" }
+          & "C:\Program Files\7-Zip\7z.exe" a -t7z -mx=9 -bd dist\MeroChat-0.1.17-portable.7z ".\dist\portable\*" | Out-Null
+          if (-not (Test-Path dist\MeroChat-0.1.17-portable.7z)) { throw "7z was not produced" }
           Get-ChildItem dist\*.exe, dist\*.zip, dist\*.7z | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content dist\SHA256SUMS.txt
@@ -177,7 +177,7 @@ jobs:
         run: |
           & "$env:WIXBIN\candle.exe" -nologo -arch x64 -out dist\ installer\mero-chat.wxs
           if ($LASTEXITCODE -ne 0) { throw "candle failed" }
-          & "$env:WIXBIN\light.exe" -nologo -sval -out dist\MeroChat-0.1.16-x64.msi dist\mero-chat.wixobj
+          & "$env:WIXBIN\light.exe" -nologo -sval -out dist\MeroChat-0.1.17-x64.msi dist\mero-chat.wixobj
           if ($LASTEXITCODE -ne 0) { throw "light failed" }
           Get-ChildItem dist | Select-Object Name, Length
 
